@@ -1,0 +1,150 @@
+{
+  "name": "tailwind-class-editor",
+  "displayName": "Tailwind CSS Class Editor",
+  "description": "See the CSS of a whole Tailwind class list on hover, edit classes as CSS right below the attribute, and catch unknown classes. Tailwind CSS v4.",
+  "version": "0.1.0",
+  "publisher": "YOUR-PUBLISHER-ID",
+  "author": {
+    "name": "Alexey Bogomazov"
+  },
+  "license": "MIT",
+  "icon": "images/icon.png",
+  "galleryBanner": {
+    "color": "#0f172a",
+    "theme": "dark"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/slide13/tailwind-class-editor.git"
+  },
+  "homepage": "https://github.com/slide13/tailwind-class-editor#readme",
+  "bugs": {
+    "url": "https://github.com/slide13/tailwind-class-editor/issues"
+  },
+  "keywords": [
+    "tailwind",
+    "tailwindcss",
+    "tailwind v4",
+    "css",
+    "hover",
+    "class",
+    "className",
+    "utility classes",
+    "converter",
+    "linter"
+  ],
+  "engines": {
+    "vscode": "^1.96.0",
+    "node": ">=20"
+  },
+  "categories": [
+    "Linters",
+    "Programming Languages",
+    "Other"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "Loading the workspace's Tailwind stylesheet may run its @plugin and @config JavaScript."
+    },
+    "virtualWorkspaces": {
+      "supported": false,
+      "description": "Tailwind stylesheets are read from the local file system."
+    }
+  },
+  "activationEvents": [
+    "onLanguage:html",
+    "onLanguage:javascript",
+    "onLanguage:javascriptreact",
+    "onLanguage:typescript",
+    "onLanguage:typescriptreact",
+    "onLanguage:vue",
+    "onLanguage:svelte"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "configuration": {
+      "title": "Tailwind CSS Class Editor",
+      "properties": {
+        "tailwindClassEditor.enable": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable Tailwind class diagnostics."
+        },
+        "tailwindClassEditor.hover": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show the generated CSS of every class in a class/className attribute when hovering the attribute name."
+        },
+        "tailwindClassEditor.stylesheet": {
+          "type": "string",
+          "default": "",
+          "description": "Workspace-relative path to the main Tailwind CSS stylesheet. Leave empty to auto-detect it."
+        },
+        "tailwindClassEditor.languages": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "html",
+            "javascript",
+            "javascriptreact",
+            "typescript",
+            "typescriptreact",
+            "vue",
+            "svelte"
+          ],
+          "description": "VS Code language identifiers to validate."
+        },
+        "tailwindClassEditor.debounce": {
+          "type": "number",
+          "default": 200,
+          "minimum": 0,
+          "maximum": 5000,
+          "description": "Delay in milliseconds before validating a changed document."
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "tailwindClassEditor.editClassesAtCursor",
+        "title": "Edit Classes as CSS",
+        "category": "Tailwind"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "tailwindClassEditor.editClassesAtCursor",
+          "when": "editorTextFocus"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "build": "npm run check && node esbuild.mjs",
+    "watch": "node esbuild.mjs --watch",
+    "check": "tsc --noEmit && eslint .",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "vscode:prepublish": "npm run check && npm test && node esbuild.mjs --production",
+    "test:integration": "npm run build && node test-integration/run.mjs",
+    "package": "vsce package --no-dependencies",
+    "publish": "vsce publish --no-dependencies"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.31.0",
+    "@types/node": "^22.16.5",
+    "@types/vscode": "^1.96.0",
+    "@vscode/test-electron": "^2.5.2",
+    "@vscode/vsce": "^3.9.2",
+    "enhanced-resolve": "^5.27.2",
+    "esbuild": "^0.25.8",
+    "eslint": "^9.31.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^5.8.3",
+    "typescript-eslint": "^8.38.0",
+    "vitest": "^3.2.4"
+  }
+}
