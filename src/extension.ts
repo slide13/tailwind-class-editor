@@ -5,24 +5,35 @@ import { validateText } from "./diagnostics.js";
 import { findClassAttributeAt } from "./extractor.js";
 import { ClassEditor, editClassesCommand, editClassesLink } from "./class-editor.js";
 import { renderAttributeCss } from "./hover.js";
+import { StylesheetLocator } from "./stylesheet-locator.js";
 import { TailwindContext } from "./tailwind-context.js";
 
 const diagnosticSource = "tailwind-class-editor";
+const ignoredFolders = "**/{node_modules,dist,build,.git}/**";
+
+/** Per-session caches, cleared whenever a CSS file or the settings change. */
+interface Caches {
+  /** Auto-detected stylesheet of each workspace folder, by folder URI. */
+  stylesheets: StylesheetLocator;
+  /** Loaded Tailwind design systems, by stylesheet path. */
+  contexts: Map<string, Promise<TailwindContext>>;
+}
 
 export function activate(extensionContext: vscode.ExtensionContext): void {
   const diagnostics = vscode.languages.createDiagnosticCollection(diagnosticSource);
   const timers = new Map<string, NodeJS.Timeout>();
-  const contexts = new Map<string, Promise<TailwindContext>>();
+  const caches: Caches = { stylesheets: createStylesheetLocator(), contexts: new Map() };
 
-  const clearContexts = (): void => {
-    contexts.clear();
+  const clearCaches = (): void => {
+    caches.stylesheets.clear();
+    caches.contexts.clear();
     for (const document of vscode.workspace.textDocuments) schedule(document, 0);
   };
 
   const watcher = vscode.workspace.createFileSystemWatcher("**/*.css");
-  watcher.onDidChange(clearContexts);
-  watcher.onDidCreate(clearContexts);
-  watcher.onDidDelete(clearContexts);
+  watcher.onDidChange(clearCaches);
+  watcher.onDidCreate(clearCaches);
+  watcher.onDidDelete(clearCaches);
 
   const schedule = (document: vscode.TextDocument, delay?: number): void => {
     const key = document.uri.toString();
@@ -31,18 +42,18 @@ export function activate(extensionContext: vscode.ExtensionContext): void {
     const debounce = delay ?? configuration().get<number>("debounce", 200);
     timers.set(key, setTimeout(() => {
       timers.delete(key);
-      void validateDocument(document, diagnostics, contexts);
+      void validateDocument(document, diagnostics, caches);
     }, debounce));
   };
 
   const hoverProvider: vscode.HoverProvider = {
-    provideHover: (document, position) => provideClassListHover(document, position, contexts)
+    provideHover: (document, position) => provideClassListHover(document, position, caches)
   };
 
   extensionContext.subscriptions.push(
     diagnostics,
     watcher,
-    new ClassEditor((document) => loadContext(document, contexts)),
+    new ClassEditor((document) => loadContext(document, caches)),
     vscode.languages.registerHoverProvider(
       [{ scheme: "file" }, { scheme: "untitled" }],
       hoverProvider
@@ -59,8 +70,9 @@ export function activate(extensionContext: vscode.ExtensionContext): void {
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (!event.affectsConfiguration("tailwindClassEditor")) return;
       diagnostics.clear();
-      clearContexts();
+      clearCaches();
     }),
+    vscode.workspace.onDidChangeWorkspaceFolders(clearCaches),
     { dispose: () => timers.forEach(clearTimeout) }
   );
 
@@ -70,7 +82,7 @@ export function activate(extensionContext: vscode.ExtensionContext): void {
 async function validateDocument(
   document: vscode.TextDocument,
   collection: vscode.DiagnosticCollection,
-  contexts: Map<string, Promise<TailwindContext>>
+  caches: Caches
 ): Promise<void> {
   const config = configuration(document.uri);
   if (!config.get<boolean>("enable", true) || !isSupported(document, config)) {
@@ -78,7 +90,7 @@ async function validateDocument(
     return;
   }
 
-  const context = await loadContext(document, contexts);
+  const context = await loadContext(document, caches);
   if (!context) {
     collection.delete(document.uri);
     return;
@@ -100,7 +112,7 @@ async function validateDocument(
 async function provideClassListHover(
   document: vscode.TextDocument,
   position: vscode.Position,
-  contexts: Map<string, Promise<TailwindContext>>
+  caches: Caches
 ): Promise<vscode.Hover | undefined> {
   const config = configuration(document.uri);
   if (!config.get<boolean>("hover", true) || !isSupported(document, config)) return undefined;
@@ -109,7 +121,7 @@ async function provideClassListHover(
   const attribute = findClassAttributeAt(text, document.offsetAt(position));
   if (!attribute) return undefined;
 
-  const context = await loadContext(document, contexts);
+  const context = await loadContext(document, caches);
   if (!context) return undefined;
 
   const css = renderAttributeCss(attribute, context);
@@ -134,10 +146,16 @@ function isSupported(document: vscode.TextDocument, config: vscode.WorkspaceConf
 
 async function loadContext(
   document: vscode.TextDocument,
-  contexts: Map<string, Promise<TailwindContext>>
+  { stylesheets, contexts }: Caches
 ): Promise<TailwindContext | undefined> {
   const config = configuration(document.uri);
-  const stylesheet = await findStylesheet(document.uri, config.get<string>("stylesheet", ""));
+  let stylesheet: string | undefined;
+  try {
+    stylesheet = await findStylesheet(document.uri, config.get<string>("stylesheet", ""), stylesheets);
+  } catch (error) {
+    console.error(`${diagnosticSource}: failed to find the Tailwind stylesheet`, error);
+    return undefined;
+  }
   if (!stylesheet) return undefined;
 
   let context = contexts.get(stylesheet);
@@ -156,30 +174,29 @@ async function loadContext(
 
 async function findStylesheet(
   documentUri: vscode.Uri,
-  configuredPath: string
+  configuredPath: string,
+  stylesheets: StylesheetLocator
 ): Promise<string | undefined> {
   const folder = vscode.workspace.getWorkspaceFolder(documentUri);
   if (!folder) return undefined;
   if (configuredPath) {
     return isAbsolute(configuredPath) ? configuredPath : join(folder.uri.fsPath, configuredPath);
   }
+  return stylesheets.locate(folder.uri.toString());
+}
 
-  const files = await vscode.workspace.findFiles(
-    new vscode.RelativePattern(folder, "**/*.css"),
-    "**/{node_modules,dist,build,.git}/**",
-    100
-  );
-  for (const file of files) {
-    const bytes = await vscode.workspace.fs.readFile(file);
-    const contents = new TextDecoder().decode(bytes);
-    if (
-      /@import\s+["']tailwindcss(?:\/[^"']*)?["']/.test(contents) ||
-      /@(theme|utility)\b/.test(contents)
-    ) {
-      return file.fsPath;
-    }
-  }
-  return undefined;
+/** Auto-detection over workspace folders, keyed by folder URI. */
+function createStylesheetLocator(): StylesheetLocator {
+  const decoder = new TextDecoder();
+  return new StylesheetLocator({
+    list: async (folderUri) => {
+      const folder = vscode.workspace.getWorkspaceFolder(vscode.Uri.parse(folderUri));
+      if (!folder) return [];
+      const files = await vscode.workspace.findFiles(new vscode.RelativePattern(folder, "**/*.css"), ignoredFolders);
+      return files.map((file) => file.fsPath);
+    },
+    read: async (file) => decoder.decode(await vscode.workspace.fs.readFile(vscode.Uri.file(file)))
+  });
 }
 
 function configuration(scope?: vscode.Uri): vscode.WorkspaceConfiguration {
