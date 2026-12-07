@@ -176,6 +176,52 @@ async function checkEmptyAttribute(): Promise<void> {
   console.log("  ✓ classes can be added to an empty attribute");
 }
 
+async function openSheet(uri: vscode.Uri, nameStart: number): Promise<vscode.TextDocument> {
+  await vscode.commands.executeCommand("tailwindClassEditor.editClasses", { uri: uri.toString(), nameStart });
+  const line = (await vscode.workspace.openTextDocument(uri)).positionAt(nameStart).line + 1;
+  const sheet = vscode.workspace.textDocuments.find(
+    (d) => d.uri.scheme === "tailwind-classes" && d.uri.path.endsWith(`-L${line}.css`)
+  );
+  assert.ok(sheet, "class sheet was not opened");
+  return sheet;
+}
+
+async function appendToSheet(sheet: vscode.TextDocument, text: string): Promise<void> {
+  const edit = new vscode.WorkspaceEdit();
+  edit.insert(sheet.uri, sheet.positionAt(sheet.getText().length), text);
+  assert.ok(await vscode.workspace.applyEdit(edit));
+}
+
+async function checkQuotesAndConditions(): Promise<void> {
+  const folder = vscode.workspace.workspaceFolders![0]!;
+  const uri = vscode.Uri.joinPath(folder.uri, "src/Quotes.tsx");
+  const editor = await vscode.window.showTextDocument(uri);
+  const document = editor.document;
+  const original = document.getText();
+
+  // A class with single quotes goes into a single-quoted JSX attribute with its quotes swapped.
+  const quoted = await openSheet(uri, original.indexOf("className='flex'"));
+  await appendToSheet(quoted, "\n.before\\:content-\\[\\'OK\\'\\] {}\n");
+  await waitFor(
+    () => document.getText().includes(`className='flex before:content-["OK"]'`),
+    `quoted class not written: ${document.getText()}`
+  );
+  await waitFor(() => quoted.getText().includes('.before\\:content-\\[\\"OK\\"\\] {'), `sheet not respelled:\n${quoted.getText()}`);
+  await vscode.commands.executeCommand("closeReferenceSearch");
+
+  // No string of a ternary always applies: the source is left alone.
+  await vscode.window.showTextDocument(document);
+  const ternary = await openSheet(uri, document.getText().indexOf("className={status"));
+  await appendToSheet(ternary, "\n.p-4 {}\n");
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  assert.ok(document.getText().includes('className={status === "ready" ? "grid" : "hidden"}'), document.getText());
+
+  await vscode.commands.executeCommand("closeReferenceSearch");
+  await vscode.window.showTextDocument(document);
+  await vscode.commands.executeCommand("workbench.action.files.revert");
+  console.log("  ✓ quoted classes are respelled and ternaries are left alone");
+}
+
 export async function run(): Promise<void> {
   console.log("Tailwind CSS Class Editor integration tests");
   await check("src/index.html", ["typo-class"]);
@@ -184,4 +230,5 @@ export async function run(): Promise<void> {
   await checkClassListHover();
   await checkClassSheet();
   await checkEmptyAttribute();
+  await checkQuotesAndConditions();
 }

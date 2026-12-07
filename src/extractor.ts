@@ -2,8 +2,26 @@ export interface ClassCandidate {
   value: string;
   start: number;
   end: number;
-  /** Index of the string literal the class came from, in order of appearance. */
+  /** Index of the string literal the class came from, in the attribute's `strings`. */
   group?: number;
+}
+
+/** A string literal of a class attribute whose text is a class list. */
+export interface ClassString {
+  /** Offset of the opening delimiter. */
+  start: number;
+  /** Offset of the closing delimiter: where classes go when it has none yet. */
+  close: number;
+  /** The delimiter: `"`, `'` or a backtick. */
+  quote: string;
+  /** Quote of the enclosing HTML attribute when the string is inside one (Vue `:class="…"`). */
+  outer?: string;
+  /**
+   * Whether its classes always apply: false in a branch of a condition, after
+   * `&&`, `||` or `??`, in an object literal, or in a call of a function other
+   * than a known class helper such as `cn` or `clsx`.
+   */
+  unconditional: boolean;
 }
 
 export interface ClassAttribute {
@@ -13,20 +31,38 @@ export interface ClassAttribute {
   nameEnd: number;
   /** Static class candidates found in the attribute value, in source order. */
   candidates: ClassCandidate[];
+  /** String literals holding classes, in order of appearance. */
+  strings: ClassString[];
   /**
-   * Offset of the closing quote of the attribute's first string literal: where
-   * new classes go when that string has no class yet.
+   * Index in `strings` of the first string whose classes always apply: where
+   * new classes go. Undefined when every string is conditional.
    */
-  insertAt?: number;
+  target?: number;
 }
 
-interface ScanState {
+interface Scan {
+  text: string;
   output: ClassCandidate[];
-  nextGroup: number;
-  firstClose?: number;
+  strings: ClassString[];
+  /** Quote of the HTML attribute around a Vue expression. */
+  outer?: string;
+}
+
+interface Frame {
+  closer: string;
+  /** Strings in this frame are conditional whatever their position. */
+  conditional: boolean;
+  /** A condition operator (`?`, `&&`, `||`, `??`) was seen in the current comma-separated part. */
+  afterCondition: boolean;
+  /** Member access such as `styles["x"]`: its strings are keys, not classes. */
+  keys: boolean;
 }
 
 const attributePattern = /(^|[\s<{])(:?(?:class|className))\s*=\s*/g;
+
+/** Functions that join their string arguments into a class list. */
+const classHelpers = new Set(["cn", "clsx", "classnames", "classNames", "cx", "twMerge", "twJoin", "tw"]);
+const keywords = new Set(["return", "typeof", "void", "await", "in", "of", "case", "new", "delete", "yield"]);
 
 export function extractClassAttributes(text: string): ClassAttribute[] {
   const attributes: ClassAttribute[] = [];
@@ -37,26 +73,29 @@ export function extractClassAttributes(text: string): ClassAttribute[] {
     const nameStart = (match.index ?? 0) + prefix.length;
     const valueStart = (match.index ?? 0) + match[0].length;
     const opener = text[valueStart];
-    const state: ScanState = { output: [], nextGroup: 0 };
+    const scan: Scan = { text, output: [], strings: [] };
 
     if (opener === '"' || opener === "'" || opener === "`") {
       if (name.startsWith(":")) {
-        scanQuotedExpression(text, valueStart, state);
+        scan.outer = opener;
+        scanExpression(scan, valueStart + 1, opener, true);
       } else {
-        scanString(text, valueStart, state);
+        scanString(scan, valueStart, true);
       }
     } else if (opener === "{") {
-      scanExpression(text, valueStart + 1, state);
+      scanExpression(scan, valueStart + 1, "}", true);
     } else {
       continue;
     }
 
+    const target = scan.strings.findIndex((string) => string.unconditional);
     attributes.push({
       name,
       nameStart,
       nameEnd: nameStart + name.length,
-      candidates: uniqueCandidates(state.output),
-      insertAt: state.firstClose
+      candidates: uniqueCandidates(scan.output),
+      strings: scan.strings,
+      target: target >= 0 ? target : undefined
     });
   }
 
@@ -74,41 +113,116 @@ export function findClassAttributeAt(text: string, offset: number): ClassAttribu
   );
 }
 
-function scanQuotedExpression(text: string, opening: number, state: ScanState): number {
-  const outerQuote = text[opening];
-  for (let index = opening + 1; index < text.length; index += 1) {
-    const character = text[index];
-    if (character === "\\") {
-      index += 1;
-    } else if (character === outerQuote) {
-      return index;
-    } else if (character === "'" || character === '"' || character === "`") {
-      index = scanString(text, index, state);
-    }
-  }
-  return text.length;
+/**
+ * Spells a class so it can be written into the string without ending it:
+ * Tailwind accepts either quote in arbitrary values, so `content-['OK']`
+ * becomes `content-["OK"]` in a single-quoted string. Undefined when neither
+ * spelling fits, e.g. a class with both quotes.
+ */
+export function spellClassFor(value: string, string: ClassString): string | undefined {
+  const fits = (candidate: string): boolean =>
+    !candidate.includes(string.quote) &&
+    !(string.outer && candidate.includes(string.outer)) &&
+    !(string.quote === "`" && candidate.includes("${"));
+  if (fits(value)) return value;
+  const swapped = value.replace(/['"]/g, (quote) => (quote === "'" ? '"' : "'"));
+  return fits(swapped) ? swapped : undefined;
 }
 
-function scanExpression(text: string, from: number, state: ScanState): number {
-  let depth = 1;
+/**
+ * Scans a JavaScript expression up to `closer` at its top level, collecting
+ * the strings that produce classes. Returns the offset of `closer`.
+ */
+function scanExpression(scan: Scan, from: number, closer: string, unconditional: boolean): number {
+  const { text } = scan;
+  const frames: Frame[] = [{ closer, conditional: !unconditional, afterCondition: false, keys: false }];
+
   for (let index = from; index < text.length; index += 1) {
-    const character = text[index];
-    if (character === '"' || character === "'" || character === "`") {
-      index = scanString(text, index, state);
-    } else if (character === "{") {
-      depth += 1;
-    } else if (character === "}") {
-      depth -= 1;
+    const character = text[index]!;
+    const frame = frames[frames.length - 1]!;
+
+    // A Vue expression ends at its attribute's quote, however deep.
+    if (character === closer && (frames.length === 1 || closer !== "}")) return index;
+    if (")]}".includes(character)) {
+      const depth = frames.map((entry) => entry.closer).lastIndexOf(character);
       if (depth === 0) return index;
+      if (depth > 0) frames.length = depth;
+      continue;
+    }
+
+    if (character === '"' || character === "'" || character === "`") {
+      const outputLength = scan.output.length;
+      const stringsLength = scan.strings.length;
+      const end = scanString(scan, index, !frame.conditional && !frame.afterCondition);
+      if (frame.keys || isComparisonOperand(text, index, end)) {
+        // Not a class list: drop it and anything collected inside it.
+        scan.output.length = outputLength;
+        scan.strings.length = stringsLength;
+      }
+      index = end;
+    } else if (character === "/" && text[index + 1] === "*") {
+      const end = text.indexOf("*/", index + 2);
+      index = end < 0 ? text.length : end + 1;
+    } else if (character === "/" && text[index + 1] === "/") {
+      const end = text.indexOf("\n", index);
+      index = end < 0 ? text.length : end;
+    } else if (character === "(" || character === "[" || character === "{") {
+      frames.push(openFrame(text, index, frame.conditional || frame.afterCondition));
+    } else if (character === ",") {
+      frame.afterCondition = false;
+    } else if (character === "?") {
+      if (text[index + 1] === "." && !/\d/.test(text[index + 2] ?? "")) {
+        index += 1; // Optional chaining.
+      } else {
+        frame.afterCondition = true;
+        if (text[index + 1] === "?") index += 1;
+      }
+    } else if ((character === "&" || character === "|") && text[index + 1] === character) {
+      frame.afterCondition = true;
+      index += 1;
     }
   }
   return text.length;
 }
 
-function scanString(text: string, opening: number, state: ScanState): number {
-  const quote = text[opening];
-  const group = state.nextGroup;
-  state.nextGroup += 1;
+function openFrame(text: string, index: number, conditional: boolean): Frame {
+  const character = text[index]!;
+  const before = text.slice(Math.max(0, index - 64), index).replace(/\s+$/, "");
+  const callee = /[\w$.]+$/.exec(before)?.[0];
+  const isKeyword = callee !== undefined && keywords.has(callee);
+  const follows = (callee !== undefined && !isKeyword) || /[)\]}]$/.test(before);
+
+  if (character === "{") {
+    // Object literal or function body: its strings apply only conditionally.
+    return { closer: "}", conditional: true, afterCondition: false, keys: false };
+  }
+  if (character === "[") {
+    // `x[...]` reads a member; otherwise it is an array of classes.
+    return { closer: "]", conditional: conditional || follows, afterCondition: false, keys: follows };
+  }
+  if (!follows) return { closer: ")", conditional, afterCondition: false, keys: false };
+  // A call: only class helpers return their arguments as classes.
+  const name = callee?.split(".").pop() ?? "";
+  return { closer: ")", conditional: conditional || !classHelpers.has(name), afterCondition: false, keys: false };
+}
+
+/** `status === "ready"`, `"a" in x`, `case "b":`: the string is compared, not used as classes. */
+function isComparisonOperand(text: string, start: number, end: number): boolean {
+  const before = text.slice(Math.max(0, start - 16), start);
+  const after = text.slice(end + 1, end + 16);
+  return (
+    /(?:[=!]==?|<=?|(?<!=)>=?|\bcase)\s*$/.test(before) ||
+    /^\s*(?:[=!]==?|[<>]=?|in\b|instanceof\b)/.test(after)
+  );
+}
+
+function scanString(scan: Scan, opening: number, unconditional: boolean): number {
+  const { text } = scan;
+  const quote = text[opening]!;
+  const group = scan.strings.length;
+  const string: ClassString = { start: opening, close: text.length, quote, unconditional };
+  if (scan.outer) string.outer = scan.outer;
+  scan.strings.push(string);
   let chunkStart = opening + 1;
 
   for (let index = opening + 1; index < text.length; index += 1) {
@@ -118,14 +232,14 @@ function scanString(text: string, opening: number, state: ScanState): number {
       continue;
     }
     if (quote === "`" && character === "$" && text[index + 1] === "{") {
-      tokenize(text, chunkStart, index, group, state.output);
-      index = scanExpression(text, index + 2, state);
+      tokenize(scan, chunkStart, index, group);
+      index = scanExpression(scan, index + 2, "}", unconditional);
       chunkStart = index + 1;
       continue;
     }
     if (character === quote) {
-      tokenize(text, chunkStart, index, group, state.output);
-      if (group === 0) state.firstClose = index;
+      tokenize(scan, chunkStart, index, group);
+      string.close = index;
       return index;
     }
   }
@@ -133,18 +247,11 @@ function scanString(text: string, opening: number, state: ScanState): number {
   return text.length;
 }
 
-function tokenize(
-  text: string,
-  start: number,
-  end: number,
-  group: number,
-  output: ClassCandidate[]
-): void {
-  const value = text.slice(start, end);
-  const tokenPattern = /\S+/g;
-  for (const token of value.matchAll(tokenPattern)) {
+function tokenize(scan: Scan, start: number, end: number, group: number): void {
+  const value = scan.text.slice(start, end);
+  for (const token of value.matchAll(/\S+/g)) {
     const tokenStart = start + (token.index ?? 0);
-    output.push({
+    scan.output.push({
       value: token[0],
       start: tokenStart,
       end: tokenStart + token[0].length,

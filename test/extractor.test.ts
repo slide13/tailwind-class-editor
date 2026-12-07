@@ -26,9 +26,10 @@ describe("extractClassCandidates", () => {
     expect(source.slice(candidate.start, candidate.end)).toBe("typo-class");
   });
 
-  it("marks the attribute's first string for new classes", () => {
+  it("marks the attribute's first unconditional string for new classes", () => {
     const empty = '<div class=""></div>';
-    expect(extractClassAttributes(empty)[0]!.insertAt).toBe(empty.indexOf('""') + 1);
+    const [plain] = extractClassAttributes(empty);
+    expect(plain!.strings[plain!.target!]!.close).toBe(empty.indexOf('""') + 1);
 
     const source = "<div className={`p-4 ${active ? 'a' : 'b'}`} />";
     const [attribute] = extractClassAttributes(source);
@@ -37,6 +38,34 @@ describe("extractClassCandidates", () => {
       ["a", 1],
       ["b", 2]
     ]);
-    expect(attribute!.insertAt).toBe(source.lastIndexOf("`"));
+    expect(attribute!.strings.map((s) => s.unconditional)).toEqual([true, false, false]);
+    expect(attribute!.target).toBe(0);
+    expect(attribute!.strings[0]!.close).toBe(source.lastIndexOf("`"));
+  });
+
+  it.each([
+    ['<div className={status === "ready" ? "flex" : "hidden"} />', ["flex", "hidden"]],
+    ["<div className={'idle' !== status && 'opacity-50'} />", ["opacity-50"]],
+    ['<div className={cn("p-4", size > "md" && "text-lg")} />', ["p-4", "text-lg"]],
+    ['<div className={styles["card"]} />', []],
+    ['<div :class="{ \'font-bold\': kind == \'title\' }" />', ["font-bold"]],
+    ["<div className={/* it's */ 'flex'} />", ["flex"]]
+  ])("skips strings that are compared or used as keys: %s", (source, expected) => {
+    expect(values(source)).toEqual(expected);
+  });
+
+  it.each([
+    ['<div className={cond ? "flex" : "hidden"} />', undefined],
+    ['<div className={cond && "flex"} />', undefined],
+    ['<div className={{ flex: cond }["flex"]} />', undefined],
+    ['<div className={getClasses("primary")} />', undefined],
+    ['<div className={cn(cond && "flex", "p-4")} />', "p-4"],
+    ['<div className={clsx(["m-2", { "p-4": cond }])} />', "m-2"],
+    ['<div className={"base " + (cond ? "a" : "b")} />', "base"],
+    ["<div :class=\"['grid', cond ? 'a' : 'b']\" />", "grid"]
+  ])("finds the string where classes always apply: %s", (source, expected) => {
+    const [attribute] = extractClassAttributes(source);
+    const target = attribute!.target === undefined ? undefined : attribute!.strings[attribute!.target];
+    expect(target && source.slice(target.start + 1, target.close).trim()).toBe(expected);
   });
 });

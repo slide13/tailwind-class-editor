@@ -1,13 +1,13 @@
 import { basename } from "node:path";
 import * as vscode from "vscode";
+import { attributeEdits, type AttributeEdits } from "./attribute-edits.js";
 import {
   createSlots,
   escapeClassName,
   parseSheet,
   planSync,
   renderSheet,
-  type Slot,
-  type SourceOperation
+  type Slot
 } from "./class-sheet.js";
 import { extractClassAttributes, findClassAttributeAt, type ClassAttribute } from "./extractor.js";
 import { selectorCompletionAt } from "./sheet-completion.js";
@@ -41,6 +41,8 @@ interface Session {
   slots: Slot[];
   context: TailwindContext;
   timer?: NodeJS.Timeout;
+  /** Last warning shown for an edit that could not be applied. */
+  warning?: string;
 }
 
 /**
@@ -259,18 +261,35 @@ export class ClassEditor implements vscode.Disposable {
     this.applying += 1;
     try {
       if (plan.source.length) {
-        let changes: ReturnType<typeof sourceEdits>;
+        let changes: AttributeEdits;
         try {
-          changes = sourceEdits(session.source, attribute, plan.source);
+          changes = attributeEdits(session.source.getText(), attribute, plan.source);
         } catch (error) {
+          // The source stays as it is; warn once until an edit succeeds.
           session.slots = previousSlots;
-          void vscode.window.showWarningMessage(String((error as Error).message));
+          const message = String((error as Error).message);
+          if (session.warning !== message) void vscode.window.showWarningMessage(message);
+          session.warning = message;
           return;
         }
+        session.warning = undefined;
         const edit = new vscode.WorkspaceEdit();
-        for (const change of changes) edit.replace(session.source.uri, change.range, change.text);
+        for (const change of changes.edits) {
+          edit.replace(
+            session.source.uri,
+            new vscode.Range(session.source.positionAt(change.start), session.source.positionAt(change.end)),
+            change.text
+          );
+        }
         if (!(await vscode.workspace.applyEdit(edit))) {
           session.slots = previousSlots;
+          return;
+        }
+        if (changes.respelled) {
+          // A class was written with other quotes: show the classes as written.
+          const written = attributeAt(session.source, session.nameStart);
+          if (written) session.slots = createSlots(written.candidates.map((candidate) => candidate.value), session.context);
+          await this.replaceSheet(sheet, this.render(session).text);
           return;
         }
       }
@@ -336,76 +355,6 @@ class ClassCompletionItem extends vscode.CompletionItem {
 
 function attributeAt(document: vscode.TextDocument, nameStart: number): ClassAttribute | undefined {
   return extractClassAttributes(document.getText()).find((attribute) => attribute.nameStart === nameStart);
-}
-
-/** Turns class operations into non-overlapping text edits of the attribute. */
-export function sourceEdits(
-  document: vscode.TextDocument,
-  attribute: ClassAttribute,
-  operations: SourceOperation[]
-): { range: vscode.Range; text: string }[] {
-  const text = document.getText();
-  const tokens = attribute.candidates;
-  const replacements: { start: number; end: number; text: string }[] = [];
-  const deletions: [number, number][] = [];
-
-  const remove = (start: number, end: number): void => {
-    let from = start;
-    let to = end;
-    while (/[ \t]/.test(text[to] ?? "")) to += 1;
-    if (to === end) while (from > 0 && /[ \t]/.test(text[from - 1] ?? "")) from -= 1;
-    deletions.push([from, to]);
-  };
-
-  const removed = new Set<string>();
-  for (const operation of operations) {
-    if (operation.kind === "append") continue;
-    const [first, ...rest] = operation.from;
-    for (const token of tokens) {
-      if (operation.kind === "replace" && token.value === first) {
-        replacements.push({ start: token.start, end: token.end, text: operation.to.join(" ") });
-      } else if (token.value === first || rest.includes(token.value)) {
-        removed.add(token.value);
-        remove(token.start, token.end);
-      }
-    }
-  }
-
-  // New classes go into the attribute's first string (not into a branch of a
-  // later ternary): after its last kept class, or into the empty string itself.
-  const added = operations.flatMap((operation) => (operation.kind === "append" ? operation.to : []));
-  if (added.length) {
-    const anchor = tokens.filter((token) => (token.group ?? 0) === 0 && !removed.has(token.value)).pop();
-    const replaced = anchor && replacements.find((change) => change.start === anchor.start);
-    if (replaced) {
-      replaced.text = [replaced.text, ...added].filter(Boolean).join(" ");
-    } else if (anchor) {
-      replacements.push({ start: anchor.end, end: anchor.end, text: ` ${added.join(" ")}` });
-    } else if (attribute.insertAt !== undefined) {
-      const before = text[attribute.insertAt - 1] ?? "";
-      const glue = /[\s"'`]/.test(before) ? "" : " ";
-      replacements.push({ start: attribute.insertAt, end: attribute.insertAt, text: `${glue}${added.join(" ")}` });
-    } else {
-      throw new Error("This attribute has no string to add classes to");
-    }
-  }
-
-  // Merge deletions whose surrounding whitespace overlaps.
-  deletions.sort((a, b) => a[0] - b[0]);
-  const merged: [number, number][] = [];
-  for (const deletion of deletions) {
-    const last = merged[merged.length - 1];
-    if (last && deletion[0] <= last[1]) last[1] = Math.max(last[1], deletion[1]);
-    else merged.push([...deletion]);
-  }
-
-  return [
-    ...replacements,
-    ...merged.map(([start, end]) => ({ start, end, text: "" }))
-  ].map((change) => ({
-    range: new vscode.Range(document.positionAt(change.start), document.positionAt(change.end)),
-    text: change.text
-  }));
 }
 
 /** In-memory files backing the sheets, so they open as writable CSS documents. */
