@@ -2,7 +2,7 @@
   "name": "tailwind-class-editor",
   "displayName": "Tailwind CSS Class Editor",
   "description": "See the CSS of a whole Tailwind class list on hover, edit classes as CSS right below the attribute, and catch unknown classes. Tailwind CSS v4.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "bogomazov-alexey",
   "author": {
     "name": "Alexey Bogomazov"

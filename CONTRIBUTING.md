@@ -21,7 +21,10 @@ Press **F5** in VS Code to start an Extension Development Host.
 
 - `src/extractor.ts` finds `class`/`className`/`:class` attributes and the
   static class names in them, including strings inside ternaries, arrays and
-  template literals.
+  template literals. It skips compared strings (`status === "ready"`) and
+  member keys (`styles["card"]`), and marks the strings whose classes always
+  apply. `src/attribute-edits.ts` turns sheet edits into source edits: new
+  classes go only into such a string, with quotes swapped to fit it.
 - `src/tailwind-context.ts` loads the workspace stylesheet with Tailwind's
   `__unstable__loadDesignSystem` API. It validates classes, generates their
   CSS, and maps edited declarations back to classes: first an exact match
@@ -34,6 +37,9 @@ Press **F5** in VS Code to start an Extension Development Host.
   edit means for the source. `src/class-editor.ts` hosts it in a peek view
   backed by an in-memory file system and keeps both sides in sync.
 
+`src/stylesheet-locator.ts` picks the workspace stylesheet and caches it per
+folder; `src/extension.ts` clears it when CSS files or the settings change.
+
 Everything, including `tailwindcss`, is bundled into `dist/extension.js` by
 esbuild, so the package ships no `node_modules`.
 
@@ -45,15 +51,18 @@ Marketplace **Trusted Publishing**: the workflow signs in with GitHub's OpenID
 Connect token, so no personal access token is needed (Azure DevOps retired
 global PATs on December 1, 2026).
 
+Pull requests and pushes to `main` run type check, lint, unit tests and the
+integration tests ([.github/workflows/ci.yml](.github/workflows/ci.yml)).
+
 Each release:
 
 1. Update `version` in `package.json` and add an entry to `CHANGELOG.md`.
-2. `npm run package` builds a production bundle (after type check, lint and
-   unit tests) and creates `tailwind-class-editor-<version>.vsix`.
-3. Check the packaged build on its own: unzip the `.vsix` somewhere and run
+2. Optionally, check the package locally: `npm run package` builds a
+   production bundle (after type check, lint and unit tests) and creates
+   `tailwind-class-editor-<version>.vsix`; unzip it somewhere and run
    `EXTENSION_PATH=<unzipped>/extension node test-integration/run.mjs`, or
    install it with `code --install-extension tailwind-class-editor-<version>.vsix`.
-4. Commit, then tag and push:
+3. Commit, then tag and push:
 
    ```sh
    git tag v<version>
@@ -61,4 +70,6 @@ Each release:
    ```
 
    The workflow checks that the tag matches `package.json`, builds the
-   package, attaches it to the run as an artifact and publishes it.
+   package, runs the integration tests against the unpacked `.vsix`, attaches
+   it to the run as an artifact and, in a separate job that alone can request
+   the OpenID Connect token, publishes it.

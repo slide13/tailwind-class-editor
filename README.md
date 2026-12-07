@@ -123,9 +123,17 @@ Adding classes:
   (`md:`, `hover:`, `group-hover:` …) are completed, with their CSS shown in the
   details. The rule body is filled in for you.
 - Or write only the declarations and let the extension find the class.
-- New classes go into the attribute's main string, after its last class, also
-  when the attribute is empty (`class=""`). They never go into a branch of a
-  conditional.
+- New classes go into the first string whose classes always apply, after its
+  last class, also when the attribute is empty (`class=""`): the attribute
+  itself, a template literal, or an unconditional argument of `cn`, `clsx`,
+  `classnames`, `cx`, `twMerge` or `twJoin`. They never go into a branch of a
+  condition (`a ? "x" : "y"`, `a && "x"`), an object key or an argument of
+  another function. When there is no such string, as in
+  `className={ready ? "flex" : "hidden"}`, the source is left unchanged and a
+  warning explains why.
+- Quotes in a class are swapped to fit its string: `content-['OK']` is written
+  as `content-["OK"]` into `className='…'`. A class that fits neither quote is
+  not written.
 
 While you type:
 
@@ -168,11 +176,12 @@ exact range of the class.
 | `tailwindClassEditor.languages` | `html`, `javascript`, `javascriptreact`, `typescript`, `typescriptreact`, `vue`, `svelte` | Language IDs to inspect. |
 | `tailwindClassEditor.debounce` | `200` | Delay in milliseconds before a changed document is checked. |
 
-The stylesheet is found automatically: the first CSS file in the workspace
-folder, outside `node_modules`, `dist`, `build` and `.git`, that imports
-`tailwindcss` or contains `@theme` or `@utility`. If your project has several,
-set `tailwindClassEditor.stylesheet`. Changes to CSS files are picked up
-automatically.
+The stylesheet is found automatically among the CSS files of the workspace
+folder, outside `node_modules`, `dist`, `build` and `.git`: a file that imports
+`tailwindcss`, otherwise one that contains `@theme` or `@utility`, trying
+files closer to the folder root first. If your project has several, set
+`tailwindClassEditor.stylesheet`. The result is remembered and looked up again
+when a CSS file or the settings change.
 
 ## Requirements and limitations
 

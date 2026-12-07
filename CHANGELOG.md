@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.2.0
+
+- The main stylesheet is found once per workspace folder and remembered until
+  a CSS file or the settings change, instead of being searched for on every
+  check and hover. All CSS files are considered (previously only the first
+  100), and a file that imports `tailwindcss` is preferred over one that only
+  declares `@theme` or `@utility`.
+- Adding a class no longer writes it into a compared string: in
+  `className={status === "ready" ? "flex" : "hidden"}` the condition is left
+  alone. New classes go only into a string whose classes always apply; when
+  there is none, the source is unchanged and a warning explains why.
+- Compared strings (`status === "ready"`) and member keys (`styles["card"]`)
+  are no longer reported as unknown classes.
+- A class with quotes such as `before:content-['OK']` is written with its
+  quotes swapped when the string uses the same quote, instead of breaking the
+  source.
+- The icon no longer has white stripes on its right and bottom edges.
+- CI runs type check, lint, unit and integration tests on pull requests, and
+  releases are tested as the packaged `.vsix` before they are published.
+
 ## 0.1.0
 
 First release.
