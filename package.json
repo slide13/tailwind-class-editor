@@ -130,15 +130,14 @@
     "test:watch": "vitest",
     "vscode:prepublish": "npm run check && npm test && node esbuild.mjs --production",
     "test:integration": "npm run build && node test-integration/run.mjs",
-    "package": "vsce package --no-dependencies",
-    "publish": "vsce publish --no-dependencies"
+    "package": "vsce package --no-dependencies"
   },
   "devDependencies": {
     "@eslint/js": "^9.31.0",
     "@types/node": "^22.16.5",
     "@types/vscode": "^1.96.0",
     "@vscode/test-electron": "^2.5.2",
-    "@vscode/vsce": "^3.9.2",
+    "@vscode/vsce": "^4.1.1",
     "enhanced-resolve": "^5.27.2",
     "esbuild": "^0.25.8",
     "eslint": "^9.31.0",

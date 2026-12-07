@@ -1,0 +1,48 @@
+# Publishes the extension to the Visual Studio Marketplace when a version tag
+# (v0.1.0, v0.2.0, ...) is pushed. Authentication uses Marketplace Trusted
+# Publishing (OpenID Connect): no tokens or secrets are stored. The publisher's
+# Trusted Publishing policy must name this repository and "publish.yml".
+name: Publish
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Check that the tag matches package.json
+        run: |
+          version="$(node -p 'require("./package.json").version')"
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match package.json version $version"
+            exit 1
+          fi
+          echo "VSIX=tailwind-class-editor-$version.vsix" >> "$GITHUB_ENV"
+
+      # Type check, lint, unit tests and the production bundle run as
+      # vscode:prepublish.
+      - run: npm run package
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vsix
+          path: ${{ env.VSIX }}
+
+      - run: npx vsce publish --oidc --packagePath "$VSIX"

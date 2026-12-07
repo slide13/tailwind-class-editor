@@ -1,6 +1,6 @@
 # Contributing
 
-Requirements: Node.js 20+, npm and VS Code 1.96+.
+Requirements: Node.js 22+ (20 works, but `vsce` 4 officially needs 22), npm and VS Code 1.96+.
 
 ```sh
 npm install
@@ -39,11 +39,39 @@ esbuild, so the package ships no `node_modules`.
 
 ## Releasing
 
+Releases are published by GitHub Actions
+([.github/workflows/publish.yml](.github/workflows/publish.yml)) with
+Marketplace **Trusted Publishing**: the workflow signs in with GitHub's OpenID
+Connect token, so no personal access token is needed (Azure DevOps retired
+global PATs on December 1, 2026).
+
+One-time setup, on https://marketplace.visualstudio.com/manage, publisher
+`bogomazov-alexey` → **Trusted Publishing** → **Create**:
+
+| Field | Value |
+| --- | --- |
+| Repository owner | `slide13` |
+| Repository | `tailwind-class-editor` |
+| Workflow filename | `publish.yml` |
+| Environment | leave empty |
+
+For a private repository, run the first publish within 48 hours of creating the
+policy.
+
+Each release:
+
 1. Update `version` in `package.json` and add an entry to `CHANGELOG.md`.
 2. `npm run package` builds a production bundle (after type check, lint and
    unit tests) and creates `tailwind-class-editor-<version>.vsix`.
 3. Check the packaged build on its own: unzip the `.vsix` somewhere and run
    `EXTENSION_PATH=<unzipped>/extension node test-integration/run.mjs`, or
    install it with `code --install-extension tailwind-class-editor-<version>.vsix`.
-4. Publish: `npx vsce login <publisher>` once, then `npm run publish`. Or upload
-   the `.vsix` at https://marketplace.visualstudio.com/manage.
+4. Commit, then tag and push:
+
+   ```sh
+   git tag v<version>
+   git push origin main v<version>
+   ```
+
+   The workflow checks that the tag matches `package.json`, builds the
+   package, attaches it to the run as an artifact and publishes it.
