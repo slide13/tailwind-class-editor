@@ -45,19 +45,6 @@ Marketplace **Trusted Publishing**: the workflow signs in with GitHub's OpenID
 Connect token, so no personal access token is needed (Azure DevOps retired
 global PATs on December 1, 2026).
 
-One-time setup, on https://marketplace.visualstudio.com/manage, publisher
-`bogomazov-alexey` → **Trusted Publishing** → **Create**:
-
-| Field | Value |
-| --- | --- |
-| Repository owner | `slide13` |
-| Repository | `tailwind-class-editor` |
-| Workflow filename | `publish.yml` |
-| Environment | leave empty |
-
-For a private repository, run the first publish within 48 hours of creating the
-policy.
-
 Each release:
 
 1. Update `version` in `package.json` and add an entry to `CHANGELOG.md`.
