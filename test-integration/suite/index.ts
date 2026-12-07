@@ -1,0 +1,187 @@
+import * as assert from "node:assert/strict";
+import * as vscode from "vscode";
+
+async function waitForDiagnostics(uri: vscode.Uri, timeoutMs = 20000): Promise<vscode.Diagnostic[]> {
+  const started = Date.now();
+  while (Date.now() - started < timeoutMs) {
+    const diagnostics = vscode.languages
+      .getDiagnostics(uri)
+      .filter((d) => d.source === "tailwind-class-editor");
+    if (diagnostics.length > 0) return diagnostics;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  return [];
+}
+
+async function check(relativePath: string, expected: string[]): Promise<void> {
+  const folder = vscode.workspace.workspaceFolders?.[0];
+  assert.ok(folder, "fixture workspace is not open");
+  const uri = vscode.Uri.joinPath(folder.uri, relativePath);
+  const document = await vscode.workspace.openTextDocument(uri);
+  await vscode.window.showTextDocument(document);
+
+  const diagnostics = await waitForDiagnostics(uri);
+  const reported = diagnostics.map((d) => document.getText(d.range)).sort();
+  assert.deepEqual(reported, [...expected].sort(), `${relativePath}: unexpected diagnostics`);
+  for (const d of diagnostics) {
+    assert.equal(d.code, "unknown-tailwind-class");
+    assert.equal(d.severity, vscode.DiagnosticSeverity.Warning);
+  }
+  console.log(`  ✓ ${relativePath}: ${reported.join(", ")}`);
+}
+
+async function checkLiveEdit(): Promise<void> {
+  const folder = vscode.workspace.workspaceFolders![0]!;
+  const uri = vscode.Uri.joinPath(folder.uri, "src/index.html");
+  const editor = await vscode.window.showTextDocument(uri);
+  const document = editor.document;
+  const range = new vscode.Range(0, 0, document.lineCount, 0);
+  await editor.edit((edit) => edit.replace(range, '<div class="flex another-typo"></div>\n'));
+
+  const started = Date.now();
+  let reported: string[] = [];
+  while (Date.now() - started < 10000) {
+    reported = vscode.languages.getDiagnostics(uri).map((d) => document.getText(d.range));
+    if (reported.length === 1 && reported[0] === "another-typo") break;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  assert.deepEqual(reported, ["another-typo"], "diagnostics were not refreshed after an edit");
+  await vscode.commands.executeCommand("workbench.action.files.revert");
+  console.log("  ✓ live edit refreshes diagnostics");
+}
+
+async function checkClassListHover(): Promise<void> {
+  const folder = vscode.workspace.workspaceFolders![0]!;
+  const uri = vscode.Uri.joinPath(folder.uri, "src/App.tsx");
+  const document = await vscode.workspace.openTextDocument(uri);
+  const offset = document.getText().indexOf("className") + 2;
+  const position = document.positionAt(offset);
+
+  const hovers = await vscode.commands.executeCommand<vscode.Hover[]>(
+    "vscode.executeHoverProvider",
+    uri,
+    position
+  );
+  const text = hovers
+    .flatMap((hover) => hover.contents)
+    .map((content) => (typeof content === "string" ? content : content.value))
+    .join("\n");
+
+  assert.match(text, /\.p-4 \{\s+padding: calc\(var\(--spacing\) \* 4\) \/\* 1rem = 16px \*\/;/);
+  assert.match(text, /\.bg-brand \{\s+background-color: var\(--color-brand\) \/\* #6d28d9 \*\/;/);
+  assert.match(text, /\/\* not-a-class: unknown Tailwind CSS class \*\//);
+  assert.match(text, /command:tailwindClassEditor\.editClasses\?/, "edit links are missing");
+  console.log("  ✓ hover over className lists the CSS of all classes");
+}
+
+async function waitFor(condition: () => boolean, message: string, timeoutMs = 10000): Promise<void> {
+  const started = Date.now();
+  while (!condition()) {
+    if (Date.now() - started > timeoutMs) assert.fail(message);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
+
+async function editSheet(sheet: vscode.TextDocument, from: string, to: string): Promise<void> {
+  const offset = sheet.getText().indexOf(from);
+  assert.ok(offset >= 0, `"${from}" not found in:\n${sheet.getText()}`);
+  const edit = new vscode.WorkspaceEdit();
+  edit.replace(sheet.uri, new vscode.Range(sheet.positionAt(offset), sheet.positionAt(offset + from.length)), to);
+  assert.ok(await vscode.workspace.applyEdit(edit));
+}
+
+async function checkClassSheet(): Promise<void> {
+  const folder = vscode.workspace.workspaceFolders![0]!;
+  const uri = vscode.Uri.joinPath(folder.uri, "src/index.html");
+  const editor = await vscode.window.showTextDocument(uri);
+  const document = editor.document;
+  const source = (): string => document.getText();
+
+  await vscode.commands.executeCommand("tailwindClassEditor.editClasses", {
+    uri: uri.toString(),
+    nameStart: source().indexOf("class"),
+    focus: "bg-brand"
+  });
+  const sheet = vscode.workspace.textDocuments.find((d) => d.uri.scheme === "tailwind-classes");
+  assert.ok(sheet, "class sheet was not opened");
+  assert.equal(sheet.languageId, "css");
+  assert.match(sheet.getText(), /\.flex \{\n {2}display: flex;\n\}/);
+  assert.match(sheet.getText(), /\.hover\\:underline \{/);
+
+  await editSheet(sheet, "display: flex;", "display: grid;\n  gap: 1.5rem;");
+  await waitFor(() => source().includes('class="grid gap-6 bg-brand'), `values edit not applied: ${source()}`);
+  await waitFor(() => sheet.getText().includes(".grid.gap-6 {"), "selector not renamed");
+
+  await editSheet(sheet, ".bg-brand {", ".bg-red-500 {");
+  await waitFor(() => source().includes("gap-6 bg-red-500 typo-class"), `selector edit not applied: ${source()}`);
+  await waitFor(() => sheet.getText().includes("background-color: oklch("), "values not refreshed");
+
+  const typo = sheet.getText().indexOf(".typo-class {");
+  await editSheet(sheet, sheet.getText().slice(typo, sheet.getText().indexOf("}", typo) + 2), "");
+  await waitFor(() => source().includes('class="grid gap-6 bg-red-500 hover:underline"'), `rule removal not applied: ${source()}`);
+
+  const end = sheet.getText().length;
+  const append = async (text: string): Promise<void> => {
+    const edit = new vscode.WorkspaceEdit();
+    edit.insert(sheet.uri, sheet.positionAt(sheet.getText().length), text);
+    assert.ok(await vscode.workspace.applyEdit(edit));
+  };
+
+  await append("\n.md:fl");
+  const completions = await vscode.commands.executeCommand<vscode.CompletionList>(
+    "vscode.executeCompletionItemProvider",
+    sheet.uri,
+    sheet.positionAt(sheet.getText().length)
+  );
+  const flex = completions.items.find((item) => item.label === "md:flex");
+  assert.ok(flex, "md:flex is not offered");
+  assert.equal(flex.insertText, "md\\:flex {}");
+  const typed = sheet.getText().slice(end);
+  await editSheet(sheet, typed, "\n.md\\:flex {}\n");
+  await waitFor(() => source().includes("hover:underline md:flex"), `new class not added: ${source()}`);
+  await waitFor(() => /\.md\\:flex \{\n {2}display: flex;\n\}/.test(sheet.getText()), "new rule not filled");
+
+  await append("\n{ padding-left: 12px; }\n");
+  await waitFor(() => source().includes("md:flex pl-3"), `declarations-only rule not added: ${source()}`);
+  await waitFor(() => sheet.getText().includes(".pl-3 { padding-left: 12px; }"), "new rule not named");
+
+  await vscode.commands.executeCommand("closeReferenceSearch");
+  await vscode.window.showTextDocument(document);
+  await vscode.commands.executeCommand("workbench.action.files.revert");
+  console.log("  ✓ editing the class sheet rewrites and adds classes in the source");
+}
+
+async function checkEmptyAttribute(): Promise<void> {
+  const folder = vscode.workspace.workspaceFolders![0]!;
+  const uri = vscode.Uri.joinPath(folder.uri, "src/Empty.tsx");
+  const editor = await vscode.window.showTextDocument(uri);
+  const document = editor.document;
+
+  await vscode.commands.executeCommand("tailwindClassEditor.editClasses", {
+    uri: uri.toString(),
+    nameStart: document.getText().indexOf("className")
+  });
+  const sheet = vscode.workspace.textDocuments.find(
+    (d) => d.uri.scheme === "tailwind-classes" && d.uri.path.startsWith("/Empty.tsx/")
+  );
+  assert.ok(sheet, "class sheet was not opened");
+  const edit = new vscode.WorkspaceEdit();
+  edit.insert(sheet.uri, sheet.positionAt(sheet.getText().length), "\n.flex {}\n.p-4 {}\n");
+  assert.ok(await vscode.workspace.applyEdit(edit));
+  await waitFor(() => document.getText().includes('className="flex p-4"'), `classes not added: ${document.getText()}`);
+
+  await vscode.commands.executeCommand("closeReferenceSearch");
+  await vscode.window.showTextDocument(document);
+  await vscode.commands.executeCommand("workbench.action.files.revert");
+  console.log("  ✓ classes can be added to an empty attribute");
+}
+
+export async function run(): Promise<void> {
+  console.log("Tailwind CSS Class Editor integration tests");
+  await check("src/index.html", ["typo-class"]);
+  await check("src/App.tsx", ["not-a-class"]);
+  await checkLiveEdit();
+  await checkClassListHover();
+  await checkClassSheet();
+  await checkEmptyAttribute();
+}
