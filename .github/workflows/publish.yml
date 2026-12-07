@@ -12,7 +12,54 @@ permissions:
   contents: read
 
 jobs:
+  # Builds the .vsix and runs the integration tests against the packaged
+  # extension itself, so a file missing from the package fails the release.
+  package:
+    runs-on: ubuntu-latest
+    outputs:
+      vsix: ${{ steps.version.outputs.vsix }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Check that the tag matches package.json
+        id: version
+        run: |
+          version="$(node -p 'require("./package.json").version')"
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match package.json version $version"
+            exit 1
+          fi
+          echo "vsix=tailwind-class-editor-$version.vsix" >> "$GITHUB_OUTPUT"
+
+      # Type check, lint, unit tests and the production bundle run as
+      # vscode:prepublish.
+      - run: npm run package
+
+      - name: Integration tests on the packaged extension
+        env:
+          VSIX: ${{ steps.version.outputs.vsix }}
+        run: |
+          unpacked="$RUNNER_TEMP/vsix"
+          unzip -q "$VSIX" -d "$unpacked"
+          EXTENSION_PATH="$unpacked/extension" xvfb-run -a node test-integration/run.mjs
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vsix
+          path: ${{ steps.version.outputs.vsix }}
+          if-no-files-found: error
+
+  # Only this job can request the OpenID Connect token, and it runs no
+  # project code: it publishes the tested .vsix as is.
   publish:
+    needs: package
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -25,24 +72,13 @@ jobs:
           node-version: 22
           cache: npm
 
-      - run: npm ci
+      # The vsce version pinned in package-lock.json; no install scripts.
+      - run: npm ci --ignore-scripts
 
-      - name: Check that the tag matches package.json
-        run: |
-          version="$(node -p 'require("./package.json").version')"
-          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match package.json version $version"
-            exit 1
-          fi
-          echo "VSIX=tailwind-class-editor-$version.vsix" >> "$GITHUB_ENV"
-
-      # Type check, lint, unit tests and the production bundle run as
-      # vscode:prepublish.
-      - run: npm run package
-
-      - uses: actions/upload-artifact@v7
+      - uses: actions/download-artifact@v7
         with:
           name: vsix
-          path: ${{ env.VSIX }}
 
       - run: npx vsce publish --oidc --packagePath "$VSIX"
+        env:
+          VSIX: ${{ needs.package.outputs.vsix }}
