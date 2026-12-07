@@ -3,7 +3,7 @@
   "displayName": "Tailwind CSS Class Editor",
   "description": "See the CSS of a whole Tailwind class list on hover, edit classes as CSS right below the attribute, and catch unknown classes. Tailwind CSS v4.",
   "version": "0.1.0",
-  "publisher": "YOUR-PUBLISHER-ID",
+  "publisher": "bogomazov-alexey",
   "author": {
     "name": "Alexey Bogomazov"
   },
