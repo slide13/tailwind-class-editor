@@ -54,19 +54,33 @@ global PATs on December 1, 2026).
 Pull requests and pushes to `main` run type check, lint, unit tests and the
 integration tests ([.github/workflows/ci.yml](.github/workflows/ci.yml)).
 
-Each release:
+Each release goes through a `release/<version>` branch and a pull request into
+`main`:
 
-1. Update `version` in `package.json` and add an entry to `CHANGELOG.md`.
-2. Optionally, check the package locally: `npm run package` builds a
+1. Branch off an up-to-date `main`:
+
+   ```sh
+   git switch main && git pull
+   git switch -c release/<version>
+   ```
+
+2. Run `npm version <version> --no-git-tag-version`, which updates
+   `package.json` and `package-lock.json` without committing or tagging, and
+   rename the `## Unreleased` section of `CHANGELOG.md`, where pull requests
+   add their entries, to `## <version>`.
+3. Optionally, check the package locally: `npm run package` builds a
    production bundle (after type check, lint and unit tests) and creates
    `tailwind-class-editor-<version>.vsix`; unzip it somewhere and run
    `EXTENSION_PATH=<unzipped>/extension node test-integration/run.mjs`, or
    install it with `code --install-extension tailwind-class-editor-<version>.vsix`.
-3. Commit, then tag and push:
+4. Commit as `chore: release <version>`, push the branch and open a pull
+   request into `main`. Merge it when CI passes.
+5. Tag `main` and push the tag:
 
    ```sh
+   git switch main && git pull
    git tag v<version>
-   git push origin main v<version>
+   git push origin v<version>
    ```
 
    The workflow checks that the tag matches `package.json`, builds the
