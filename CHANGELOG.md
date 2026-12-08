@@ -10,6 +10,10 @@
   one, and two CSS editors of one file stay attached to their attributes when
   one of them changes the length of the code above the other. When the
   attribute is gone, a warning says so instead of edits being ignored.
+- Arguments of functions other than class helpers and values of object
+  properties are no longer read as classes. In
+  `className={buttonVariants({ variant: "ghost" })}`, `ghost` was reported as
+  unknown, and deleting its rule in the CSS editor emptied the argument.
 
 ## 0.2.0
 

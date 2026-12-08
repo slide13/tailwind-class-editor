@@ -59,8 +59,21 @@ interface Frame {
   conditional: boolean;
   /** A condition operator (`?`, `&&`, `||`, `??`) was seen in the current comma-separated part. */
   afterCondition: boolean;
-  /** Member access such as `styles["x"]`: its strings are keys, not classes. */
-  keys: boolean;
+  /**
+   * Strings here are not class names: arguments of a function other than a
+   * class helper (`buttonVariants({ variant: "ghost" })`), or member keys
+   * such as `styles["x"]`.
+   */
+  ignored: boolean;
+  /** An object literal (or a block): only its property names are class names. */
+  object: boolean;
+  /** In an object literal, after the `:` of the current property. */
+  value: boolean;
+}
+
+/** Whether strings at the current position of the frame are not class names. */
+function ignores(frame: Frame): boolean {
+  return frame.ignored || (frame.object && frame.value);
 }
 
 const attributePattern = /(^|[\s<{])(:?(?:class|className))\s*=\s*/g;
@@ -143,7 +156,9 @@ export function spellClassFor(value: string, string: ClassString): string | unde
  */
 function scanExpression(scan: Scan, from: number, closer: string, unconditional: boolean): number {
   const { text } = scan;
-  const frames: Frame[] = [{ closer, conditional: !unconditional, afterCondition: false, keys: false }];
+  const frames: Frame[] = [
+    { closer, conditional: !unconditional, afterCondition: false, ignored: false, object: false, value: false }
+  ];
 
   for (let index = from; index < text.length; index += 1) {
     const character = text[index]!;
@@ -162,7 +177,7 @@ function scanExpression(scan: Scan, from: number, closer: string, unconditional:
       const outputLength = scan.output.length;
       const stringsLength = scan.strings.length;
       const end = scanString(scan, index, !frame.conditional && !frame.afterCondition);
-      if (frame.keys || isComparisonOperand(text, index, end)) {
+      if (ignores(frame) || isComparisonOperand(text, index, end)) {
         // Not a class list: drop it and anything collected inside it.
         scan.output.length = outputLength;
         scan.strings.length = stringsLength;
@@ -175,9 +190,12 @@ function scanExpression(scan: Scan, from: number, closer: string, unconditional:
       const end = text.indexOf("\n", index);
       index = end < 0 ? text.length : end;
     } else if (character === "(" || character === "[" || character === "{") {
-      frames.push(openFrame(text, index, frame.conditional || frame.afterCondition));
+      frames.push(openFrame(text, index, frame));
     } else if (character === ",") {
       frame.afterCondition = false;
+      frame.value = false;
+    } else if (character === ":" && frame.object) {
+      frame.value = true;
     } else if (character === "?") {
       if (text[index + 1] === "." && !/\d/.test(text[index + 2] ?? "")) {
         index += 1; // Optional chaining.
@@ -193,25 +211,28 @@ function scanExpression(scan: Scan, from: number, closer: string, unconditional:
   return text.length;
 }
 
-function openFrame(text: string, index: number, conditional: boolean): Frame {
+function openFrame(text: string, index: number, parent: Frame): Frame {
   const character = text[index]!;
+  const conditional = parent.conditional || parent.afterCondition;
+  const ignored = ignores(parent);
   const before = text.slice(Math.max(0, index - 64), index).replace(/\s+$/, "");
   const callee = /[\w$.]+$/.exec(before)?.[0];
   const isKeyword = callee !== undefined && keywords.has(callee);
   const follows = (callee !== undefined && !isKeyword) || /[)\]}]$/.test(before);
+  const frame = { afterCondition: false, object: false, value: false };
 
   if (character === "{") {
     // Object literal or function body: its strings apply only conditionally.
-    return { closer: "}", conditional: true, afterCondition: false, keys: false };
+    return { ...frame, closer: "}", conditional: true, ignored, object: true };
   }
   if (character === "[") {
     // `x[...]` reads a member; otherwise it is an array of classes.
-    return { closer: "]", conditional: conditional || follows, afterCondition: false, keys: follows };
+    return { ...frame, closer: "]", conditional: conditional || follows, ignored: ignored || follows };
   }
-  if (!follows) return { closer: ")", conditional, afterCondition: false, keys: false };
-  // A call: only class helpers return their arguments as classes.
-  const name = callee?.split(".").pop() ?? "";
-  return { closer: ")", conditional: conditional || !classHelpers.has(name), afterCondition: false, keys: false };
+  if (!follows) return { ...frame, closer: ")", conditional, ignored };
+  // A call: only class helpers take classes, wherever they are called from.
+  const helper = classHelpers.has(callee?.split(".").pop() ?? "");
+  return { ...frame, closer: ")", conditional: conditional || !helper, ignored: !helper };
 }
 
 /** `status === "ready"`, `"a" in x`, `case "b":`: the string is compared, not used as classes. */

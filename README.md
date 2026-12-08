@@ -152,10 +152,14 @@ The extension reads the static class names in `class`, `className` and Vue's
 - plain strings: `class="flex p-4"`;
 - template literals and strings inside expressions:
   `` className={`p-4 ${active ? "bg-brand" : "bg-white"}`} ``;
-- string arguments of helpers inside the attribute:
+- string arguments of class helpers (`cn`, `clsx`, `classnames`, `classNames`,
+  `cx`, `twMerge`, `twJoin`, `tw`) inside the attribute:
   `className={cn("p-4", active && "flex")}`;
 - Vue arrays and objects with quoted keys:
   `:class="['p-4', { 'font-bold': active }]"`.
+
+Arguments of other functions, such as `buttonVariants({ variant: "ghost" })`,
+and values of object properties are not class names and are not read.
 
 Unknown classes are reported as `unknown-tailwind-class` warnings with the
 exact range of the class.

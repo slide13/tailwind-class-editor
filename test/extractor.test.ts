@@ -54,6 +54,17 @@ describe("extractClassCandidates", () => {
   });
 
   it.each([
+    ['<Button className={buttonVariants({ variant: "ghost", size: "sm" })} />', []],
+    ['<Button className={cn(buttonVariants({ variant: "outline" }), "w-full")} />', ["w-full"]],
+    ['<div className={getStatusClass("active")} />', []],
+    ['<div className={clsx({ "p-4": isOn, "m-2": "yes" })} />', ["p-4", "m-2"]],
+    ['<div className={wrap(cn("p-4", on && "flex"))} />', ["p-4", "flex"]],
+    ['<div className={["p-4", on && "flex"].join(" ")} />', ["p-4", "flex"]]
+  ])("reads only strings that name classes: %s", (source, expected) => {
+    expect(values(source)).toEqual(expected);
+  });
+
+  it.each([
     ['<div className={status === "ready" ? "flex" : "hidden"} />', ["flex", "hidden"]],
     ["<div className={'idle' !== status && 'opacity-50'} />", ["opacity-50"]],
     ['<div className={cn("p-4", size > "md" && "text-lg")} />', ["p-4", "text-lg"]],
@@ -69,6 +80,8 @@ describe("extractClassCandidates", () => {
     ['<div className={cond && "flex"} />', undefined],
     ['<div className={{ flex: cond }["flex"]} />', undefined],
     ['<div className={getClasses("primary")} />', undefined],
+    ['<div className={wrap(cn("p-4"))} />', undefined],
+    ['<div className={["p-4", on && "flex"].join(" ")} />', "p-4"],
     ['<div className={cn(cond && "flex", "p-4")} />', "p-4"],
     ['<div className={clsx(["m-2", { "p-4": cond }])} />', "m-2"],
     ['<div className={"base " + (cond ? "a" : "b")} />', "base"],
