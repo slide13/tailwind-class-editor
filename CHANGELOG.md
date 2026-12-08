@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+- Parts of class names built at runtime, such as `` `p-${size}` `` or
+  `"btn-" + variant`, are no longer reported as unknown classes. Adding a
+  class no longer splits them: `` `p-${size}` `` used to become
+  `` `p- mt-2${size}` ``.
+- The CSS editor no longer drops changes typed while it applies the previous
+  one, and two CSS editors of one file stay attached to their attributes when
+  one of them changes the length of the code above the other. When the
+  attribute is gone, a warning says so instead of edits being ignored.
+- Arguments of functions other than class helpers and values of object
+  properties are no longer read as classes. In
+  `className={buttonVariants({ variant: "ghost" })}`, `ghost` was reported as
+  unknown, and deleting its rule in the CSS editor emptied the argument.
+- Template syntax in `class` values is no longer reported as unknown classes:
+  Svelte `{active ? 'on' : ''}`, `{{ extra }}`, `{% if a %}`, `<%= extra %>`
+  and the like. Strings in a Svelte expression are read as conditional
+  classes, and a class glued to template syntax, as in `btn-{variant}`, is
+  skipped.
+
 ## 0.2.0
 
 - The main stylesheet is found once per workspace folder and remembered until

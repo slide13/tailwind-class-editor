@@ -179,8 +179,9 @@ async function checkEmptyAttribute(): Promise<void> {
 async function openSheet(uri: vscode.Uri, nameStart: number): Promise<vscode.TextDocument> {
   await vscode.commands.executeCommand("tailwindClassEditor.editClasses", { uri: uri.toString(), nameStart });
   const line = (await vscode.workspace.openTextDocument(uri)).positionAt(nameStart).line + 1;
+  const name = uri.path.split("/").pop();
   const sheet = vscode.workspace.textDocuments.find(
-    (d) => d.uri.scheme === "tailwind-classes" && d.uri.path.endsWith(`-L${line}.css`)
+    (d) => d.uri.scheme === "tailwind-classes" && d.uri.path.startsWith(`/${name}/`) && d.uri.path.endsWith(`-L${line}.css`)
   );
   assert.ok(sheet, "class sheet was not opened");
   return sheet;
@@ -222,6 +223,56 @@ async function checkQuotesAndConditions(): Promise<void> {
   console.log("  ✓ quoted classes are respelled and ternaries are left alone");
 }
 
+async function closeSheetAndRevert(document: vscode.TextDocument): Promise<void> {
+  await vscode.commands.executeCommand("closeReferenceSearch");
+  await vscode.window.showTextDocument(document);
+  await vscode.commands.executeCommand("workbench.action.files.revert");
+}
+
+async function checkEditDuringSync(): Promise<void> {
+  const folder = vscode.workspace.workspaceFolders![0]!;
+  const uri = vscode.Uri.joinPath(folder.uri, "src/Sync.tsx");
+  const document = (await vscode.window.showTextDocument(uri)).document;
+  const sheet = await openSheet(uri, document.getText().indexOf("className"));
+
+  // Hold the save that ends the first sync, and type on meanwhile.
+  let armed = true;
+  const listener = vscode.workspace.onWillSaveTextDocument((event) => {
+    if (!armed || event.document.uri.toString() !== sheet.uri.toString()) return;
+    armed = false;
+    setTimeout(() => void editSheet(sheet, "padding: 1rem;", "padding: 2rem;"), 100);
+    event.waitUntil(new Promise((resolve) => setTimeout(resolve, 700)));
+  });
+  try {
+    await editSheet(sheet, "display: flex;", "display: grid;");
+    await waitFor(() => document.getText().includes('className="grid p-8"'), `edit made during a sync was lost: ${document.getText()}`);
+  } finally {
+    listener.dispose();
+  }
+
+  await closeSheetAndRevert(document);
+  console.log("  ✓ edits made while a sync runs are applied");
+}
+
+async function checkTwoSheetsOfOneFile(): Promise<void> {
+  const folder = vscode.workspace.workspaceFolders![0]!;
+  const uri = vscode.Uri.joinPath(folder.uri, "src/Sync.tsx");
+  const document = (await vscode.window.showTextDocument(uri)).document;
+  const text = document.getText();
+  const upper = await openSheet(uri, text.indexOf("className"));
+  await vscode.window.showTextDocument(document);
+  const lower = await openSheet(uri, text.lastIndexOf("className"));
+
+  // The upper attribute grows; the lower sheet must still find its attribute.
+  await editSheet(upper, "display: flex;", "display: grid;\n  gap: 1rem;");
+  await waitFor(() => document.getText().includes('className="grid gap-4 p-4"'), `upper edit not applied: ${document.getText()}`);
+  await editSheet(lower, "margin: 0.5rem;", "margin: 1rem;");
+  await waitFor(() => document.getText().includes('className="m-4"'), `lower sheet lost its attribute: ${document.getText()}`);
+
+  await closeSheetAndRevert(document);
+  console.log("  ✓ two sheets of one file stay in sync");
+}
+
 export async function run(): Promise<void> {
   console.log("Tailwind CSS Class Editor integration tests");
   await check("src/index.html", ["typo-class"]);
@@ -231,4 +282,6 @@ export async function run(): Promise<void> {
   await checkClassSheet();
   await checkEmptyAttribute();
   await checkQuotesAndConditions();
+  await checkEditDuringSync();
+  await checkTwoSheetsOfOneFile();
 }

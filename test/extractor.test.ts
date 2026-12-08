@@ -44,6 +44,45 @@ describe("extractClassCandidates", () => {
   });
 
   it.each([
+    ["<div className={`p-${size} flex`} />", ["flex"]],
+    ["<div className={`text-${color}-500 ${a}-${b}`} />", []],
+    ['<div className={"btn btn-" + variant} />', ["btn"]],
+    ['<div className={variant + "-lg p-4"} />', ["p-4"]],
+    ['<div className={"p-4 " + extra} />', ["p-4"]]
+  ])("skips parts of classes built at runtime: %s", (source, expected) => {
+    expect(values(source)).toEqual(expected);
+  });
+
+  it.each([
+    ['<Button className={buttonVariants({ variant: "ghost", size: "sm" })} />', []],
+    ['<Button className={cn(buttonVariants({ variant: "outline" }), "w-full")} />', ["w-full"]],
+    ['<div className={getStatusClass("active")} />', []],
+    ['<div className={clsx({ "p-4": isOn, "m-2": "yes" })} />', ["p-4", "m-2"]],
+    ['<div className={wrap(cn("p-4", on && "flex"))} />', ["p-4", "flex"]],
+    ['<div className={["p-4", on && "flex"].join(" ")} />', ["p-4", "flex"]]
+  ])("reads only strings that name classes: %s", (source, expected) => {
+    expect(values(source)).toEqual(expected);
+  });
+
+  it.each([
+    [`<div class="card {active ? 'bg-red-500' : ''} p-4"></div>`, ["card", "bg-red-500", "p-4"]],
+    [`<div class="btn-{variant} flex"></div>`, ["flex"]],
+    [`<div class="btn {{ extra }} p-2"></div>`, ["btn", "p-2"]],
+    [`<div class="btn {% if a %}active{% endif %}"></div>`, ["btn"]],
+    [`<div class="{{- size -}}:p-2 <%= extra %> <?= $more ?> m-1"></div>`, ["m-1"]],
+    [`<div class="[&>*]:p-4 content-['{']"></div>`, ["[&>*]:p-4", "content-['{']"]],
+    [`<div class="bg-[{{ color }}] p-4"></div>`, ["p-4"]],
+    ["html`<div class=\"card ${active ? 'on' : ''}\">`", ["card", "on"]]
+  ])("skips template syntax in attribute values: %s", (source, expected) => {
+    expect(values(source)).toEqual(expected);
+  });
+
+  it("ends an unclosed expression in an attribute value at the attribute's quote", () => {
+    const source = `<div class="card {active ? 'on'"></div><p class="m-2"></p>`;
+    expect(values(source)).toEqual(["card", "on", "m-2"]);
+  });
+
+  it.each([
     ['<div className={status === "ready" ? "flex" : "hidden"} />', ["flex", "hidden"]],
     ["<div className={'idle' !== status && 'opacity-50'} />", ["opacity-50"]],
     ['<div className={cn("p-4", size > "md" && "text-lg")} />', ["p-4", "text-lg"]],
@@ -59,9 +98,13 @@ describe("extractClassCandidates", () => {
     ['<div className={cond && "flex"} />', undefined],
     ['<div className={{ flex: cond }["flex"]} />', undefined],
     ['<div className={getClasses("primary")} />', undefined],
+    ['<div className={wrap(cn("p-4"))} />', undefined],
+    ['<div className={["p-4", on && "flex"].join(" ")} />', "p-4"],
     ['<div className={cn(cond && "flex", "p-4")} />', "p-4"],
     ['<div className={clsx(["m-2", { "p-4": cond }])} />', "m-2"],
     ['<div className={"base " + (cond ? "a" : "b")} />', "base"],
+    ['<div className={"btn-" + variant} />', "btn-"],
+    ['<div className={size + "-" + tone} />', undefined],
     ["<div :class=\"['grid', cond ? 'a' : 'b']\" />", "grid"]
   ])("finds the string where classes always apply: %s", (source, expected) => {
     const [attribute] = extractClassAttributes(source);

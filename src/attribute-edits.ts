@@ -70,9 +70,12 @@ export function attributeEdits(
     const target = attribute.target;
     const string = target === undefined ? undefined : attribute.strings[target];
     if (target === undefined || !string) {
+      const reason = attribute.strings.some((candidate) => candidate.unconditional)
+        ? `the strings in ${attribute.name} whose classes always apply are joined to other text on both sides`
+        : `every string in ${attribute.name} applies its classes only under a condition`;
       throw new Error(
-        `${added.join(" ")} was not added: every string in ${attribute.name} applies its classes only under a ` +
-          "condition, so there is no place where a new class always applies. Add it in the source instead."
+        `${added.join(" ")} was not added: ${reason}, so there is no place where a new class always applies. ` +
+          "Add it in the source instead."
       );
     }
     const spelled = spell(added, target);
@@ -82,6 +85,11 @@ export function attributeEdits(
       replaced.text = [replaced.text, ...spelled].filter(Boolean).join(" ");
     } else if (anchor) {
       replacements.push({ start: anchor.end, end: anchor.end, text: ` ${spelled.join(" ")}` });
+    } else if (string.joinedAfter) {
+      // `"btn-" + variant`: what follows the string is unknown, so the classes go first.
+      const after = text[string.start + 1] ?? "";
+      const glue = /\s/.test(after) ? "" : " ";
+      replacements.push({ start: string.start + 1, end: string.start + 1, text: `${spelled.join(" ")}${glue}` });
     } else {
       const before = text[string.close - 1] ?? "";
       const glue = string.close === string.start + 1 || /\s/.test(before) ? "" : " ";
