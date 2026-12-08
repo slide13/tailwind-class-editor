@@ -44,6 +44,16 @@ describe("extractClassCandidates", () => {
   });
 
   it.each([
+    ["<div className={`p-${size} flex`} />", ["flex"]],
+    ["<div className={`text-${color}-500 ${a}-${b}`} />", []],
+    ['<div className={"btn btn-" + variant} />', ["btn"]],
+    ['<div className={variant + "-lg p-4"} />', ["p-4"]],
+    ['<div className={"p-4 " + extra} />', ["p-4"]]
+  ])("skips parts of classes built at runtime: %s", (source, expected) => {
+    expect(values(source)).toEqual(expected);
+  });
+
+  it.each([
     ['<div className={status === "ready" ? "flex" : "hidden"} />', ["flex", "hidden"]],
     ["<div className={'idle' !== status && 'opacity-50'} />", ["opacity-50"]],
     ['<div className={cn("p-4", size > "md" && "text-lg")} />', ["p-4", "text-lg"]],
@@ -62,6 +72,8 @@ describe("extractClassCandidates", () => {
     ['<div className={cn(cond && "flex", "p-4")} />', "p-4"],
     ['<div className={clsx(["m-2", { "p-4": cond }])} />', "m-2"],
     ['<div className={"base " + (cond ? "a" : "b")} />', "base"],
+    ['<div className={"btn-" + variant} />', "btn-"],
+    ['<div className={size + "-" + tone} />', undefined],
     ["<div :class=\"['grid', cond ? 'a' : 'b']\" />", "grid"]
   ])("finds the string where classes always apply: %s", (source, expected) => {
     const [attribute] = extractClassAttributes(source);

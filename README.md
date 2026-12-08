@@ -194,7 +194,9 @@ when a CSS file or the settings change.
   `className={styles}` are ignored, and classes cannot be added to them. The
   same goes for unquoted Vue object keys (`{ active: isActive }`), Svelte
   `class:` directives, and class strings outside an attribute, such as `cva()`
-  definitions.
+  definitions. Parts of class names built at runtime, such as
+  `` `p-${size}` `` or `"btn-" + variant`, are skipped, and an added class
+  never splits them.
 - The CSS editor shows each class as a flat rule: variants such as `md:` live
   in the selector name, without their `@media` wrapper.
 - Rem values are converted to px with a 16px root font size.

@@ -38,6 +38,23 @@ describe("attributeEdits: where classes are added", () => {
     expect(syntaxErrors(result.text)).toEqual([]);
   });
 
+  it.each([
+    ["const a = <div className={`m-${size}`} />;", "const a = <div className={`m-${size} p-4`} />;"],
+    ["const a = <div className={`flex m-${size}`} />;", "const a = <div className={`flex p-4 m-${size}`} />;"],
+    ['const a = <div className={"btn-" + variant} />;', 'const a = <div className={"p-4 btn-" + variant} />;'],
+    ['const a = <div className={"btn btn-" + variant} />;', 'const a = <div className={"btn p-4 btn-" + variant} />;'],
+    ['const a = <div className={variant + "-lg"} />;', 'const a = <div className={variant + "-lg p-4"} />;']
+  ])("keeps classes built at runtime whole: %s", (source, expected) => {
+    const result = edit(source, add("p-4"));
+    expect(result.text).toBe(expected);
+    expect(syntaxErrors(result.text)).toEqual([]);
+  });
+
+  it("refuses to add into a string joined to other text on both sides", () => {
+    const source = 'const a = <div className={size + "-" + tone} />;';
+    expect(() => edit(source, add("p-4"))).toThrow(/p-4 was not added: the strings in className .* joined to other text/);
+  });
+
   it("still edits classes in conditional branches", () => {
     const source = 'const a = <div className={status === "ready" ? "flex" : "hidden"} />;';
     const result = edit(source, [{ kind: "replace", from: ["flex"], to: ["grid"] }]);

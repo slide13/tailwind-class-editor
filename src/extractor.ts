@@ -22,6 +22,10 @@ export interface ClassString {
    * than a known class helper such as `cn` or `clsx`.
    */
   unconditional: boolean;
+  /** Joined with `+` to the expression before it: `variant + "-lg"`. */
+  joinedBefore?: boolean;
+  /** Joined with `+` to the expression after it: `"btn-" + variant`. */
+  joinedAfter?: boolean;
 }
 
 export interface ClassAttribute {
@@ -35,7 +39,8 @@ export interface ClassAttribute {
   strings: ClassString[];
   /**
    * Index in `strings` of the first string whose classes always apply: where
-   * new classes go. Undefined when every string is conditional.
+   * new classes go. Undefined when every string is conditional, or joined to
+   * unknown text on both sides.
    */
   target?: number;
 }
@@ -88,7 +93,10 @@ export function extractClassAttributes(text: string): ClassAttribute[] {
       continue;
     }
 
-    const target = scan.strings.findIndex((string) => string.unconditional);
+    // A class written into `a + "-" + b` would be glued to unknown text either way.
+    const target = scan.strings.findIndex(
+      (string) => string.unconditional && !(string.joinedBefore && string.joinedAfter)
+    );
     attributes.push({
       name,
       nameStart,
@@ -222,8 +230,10 @@ function scanString(scan: Scan, opening: number, unconditional: boolean): number
   const group = scan.strings.length;
   const string: ClassString = { start: opening, close: text.length, quote, unconditional };
   if (scan.outer) string.outer = scan.outer;
+  if (/\+\s*$/.test(text.slice(Math.max(0, opening - 32), opening))) string.joinedBefore = true;
   scan.strings.push(string);
   let chunkStart = opening + 1;
+  let gluedStart = string.joinedBefore === true;
 
   for (let index = opening + 1; index < text.length; index += 1) {
     const character = text[index];
@@ -232,14 +242,16 @@ function scanString(scan: Scan, opening: number, unconditional: boolean): number
       continue;
     }
     if (quote === "`" && character === "$" && text[index + 1] === "{") {
-      tokenize(scan, chunkStart, index, group);
+      tokenize(scan, chunkStart, index, group, gluedStart, true);
       index = scanExpression(scan, index + 2, "}", unconditional);
       chunkStart = index + 1;
+      gluedStart = true;
       continue;
     }
     if (character === quote) {
-      tokenize(scan, chunkStart, index, group);
       string.close = index;
+      if (/^\s*\+/.test(text.slice(index + 1, index + 33))) string.joinedAfter = true;
+      tokenize(scan, chunkStart, index, group, gluedStart, string.joinedAfter === true);
       return index;
     }
   }
@@ -247,16 +259,18 @@ function scanString(scan: Scan, opening: number, unconditional: boolean): number
   return text.length;
 }
 
-function tokenize(scan: Scan, start: number, end: number, group: number): void {
+/**
+ * Collects the classes of a chunk of a string. A token glued to an
+ * interpolation or a concatenation (`p-${size}`, `"btn-" + variant`) is only a
+ * part of a class built at runtime, so it is skipped.
+ */
+function tokenize(scan: Scan, start: number, end: number, group: number, gluedStart: boolean, gluedEnd: boolean): void {
   const value = scan.text.slice(start, end);
   for (const token of value.matchAll(/\S+/g)) {
     const tokenStart = start + (token.index ?? 0);
-    scan.output.push({
-      value: token[0],
-      start: tokenStart,
-      end: tokenStart + token[0].length,
-      group
-    });
+    const tokenEnd = tokenStart + token[0].length;
+    if ((gluedStart && tokenStart === start) || (gluedEnd && tokenEnd === end)) continue;
+    scan.output.push({ value: token[0], start: tokenStart, end: tokenEnd, group });
   }
 }
 

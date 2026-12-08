@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Parts of class names built at runtime, such as `` `p-${size}` `` or
+  `"btn-" + variant`, are no longer reported as unknown classes. Adding a
+  class no longer splits them: `` `p-${size}` `` used to become
+  `` `p- mt-2${size}` ``.
+
 ## 0.2.0
 
 - The main stylesheet is found once per workspace folder and remembered until
