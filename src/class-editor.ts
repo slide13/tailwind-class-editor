@@ -1,6 +1,6 @@
 import { basename } from "node:path";
 import * as vscode from "vscode";
-import { attributeEdits, type AttributeEdits } from "./attribute-edits.js";
+import { applyEdits, attributeEdits, type AttributeEdits } from "./attribute-edits.js";
 import {
   createSlots,
   escapeClassName,
@@ -41,6 +41,11 @@ interface Session {
   slots: Slot[];
   context: TailwindContext;
   timer?: NodeJS.Timeout;
+  /** A sync is running; another one waits for it (`resync`). */
+  syncing?: boolean;
+  resync?: boolean;
+  /** Edits rejected in a row, e.g. because a document changed meanwhile. */
+  rejected?: number;
   /** Last warning shown for an edit that could not be applied. */
   warning?: string;
 }
@@ -54,8 +59,6 @@ export class ClassEditor implements vscode.Disposable {
   private readonly files = new SheetFileSystem();
   private readonly sessions = new Map<string, Session>();
   private readonly disposables: vscode.Disposable[] = [];
-  /** Set while this class edits documents itself, to ignore its own changes. */
-  private applying = 0;
 
   constructor(private readonly loadContext: ContextLoader) {
     this.disposables.push(
@@ -145,7 +148,7 @@ export class ClassEditor implements vscode.Disposable {
     const rendered = this.render(session);
     const open = vscode.workspace.textDocuments.find((document) => document.uri.toString() === sheetUri.toString());
     if (open) {
-      await this.replaceSheet(open, rendered.text);
+      await this.refreshSheet(session, open);
     } else {
       this.files.set(sheetUri, rendered.text);
     }
@@ -219,101 +222,141 @@ export class ClassEditor implements vscode.Disposable {
     };
   }
 
-  private render(session: Session): ReturnType<typeof renderSheet> {
+  private render(session: Session, slots = session.slots): ReturnType<typeof renderSheet> {
     const header =
       `${session.attributeName} in ${basename(session.source.uri.path)}. ` +
       "Edit values or class names; changes apply as you type. " +
       "Add a class: start a rule with \".\" and pick a class, or write { declarations }.";
-    return renderSheet(header, session.slots, session.context);
+    return renderSheet(header, slots, session.context);
   }
 
+  /**
+   * Every change counts, including this class's own: a sync after its own
+   * sheet edit finds nothing to do, and edits of a source must move the
+   * attribute offsets of all its sessions.
+   */
   private onDidChange(event: vscode.TextDocumentChangeEvent): void {
-    if (this.applying > 0 || event.contentChanges.length === 0) return;
+    if (event.contentChanges.length === 0) return;
     const key = event.document.uri.toString();
 
     const session = this.sessions.get(key);
     if (session) {
-      clearTimeout(session.timer);
-      session.timer = setTimeout(() => void this.sync(session), syncDelay);
+      this.scheduleSync(session);
       return;
     }
 
     for (const tracked of this.sessions.values()) {
-      if (tracked.source.uri.toString() === key) void this.onSourceChanged(tracked, event);
+      if (tracked.source.uri.toString() === key) this.onSourceChanged(tracked, event);
     }
   }
 
-  /** Applies edits of the sheet to the source attribute. */
+  private scheduleSync(session: Session): void {
+    clearTimeout(session.timer);
+    session.timer = setTimeout(() => void this.runSync(session), syncDelay);
+  }
+
+  /** Runs one sync of a session at a time; a sync requested meanwhile runs after it. */
+  private async runSync(session: Session): Promise<void> {
+    if (session.syncing) {
+      session.resync = true;
+      return;
+    }
+    session.syncing = true;
+    try {
+      await this.sync(session);
+    } catch (error) {
+      console.error("tailwind-class-editor: sync failed", error);
+    } finally {
+      session.syncing = false;
+    }
+    if (session.resync) {
+      session.resync = false;
+      this.scheduleSync(session);
+    }
+  }
+
+  private warn(session: Session, message: string): void {
+    if (session.warning !== message) void vscode.window.showWarningMessage(message);
+    session.warning = message;
+  }
+
+  /**
+   * Applies edits of the sheet to the source attribute. Both documents change
+   * in one edit made from the text just read, with no await in between: if
+   * either has changed since, VS Code rejects the edit and the sync runs again.
+   */
   private async sync(session: Session): Promise<void> {
     const sheet = this.sheetDocument(session);
-    if (!sheet || !this.sessions.has(session.sheetUri.toString())) return;
+    if (!sheet || this.sessions.get(session.sheetUri.toString()) !== session) return;
     const rules = parseSheet(sheet.getText());
     if (!rules) return;
     const plan = planSync(rules, session.slots, session.context);
     if (plan.pending) return;
     if (plan.source.length === 0 && plan.sheet.length === 0) return;
 
-    const attribute = attributeAt(session.source, session.nameStart);
-    if (!attribute) return;
-    const previousSlots = session.slots;
-    session.slots = plan.slots;
-
-    this.applying += 1;
-    try {
-      if (plan.source.length) {
-        let changes: AttributeEdits;
-        try {
-          changes = attributeEdits(session.source.getText(), attribute, plan.source);
-        } catch (error) {
-          // The source stays as it is; warn once until an edit succeeds.
-          session.slots = previousSlots;
-          const message = String((error as Error).message);
-          if (session.warning !== message) void vscode.window.showWarningMessage(message);
-          session.warning = message;
-          return;
-        }
-        session.warning = undefined;
-        const edit = new vscode.WorkspaceEdit();
-        for (const change of changes.edits) {
-          edit.replace(
-            session.source.uri,
-            new vscode.Range(session.source.positionAt(change.start), session.source.positionAt(change.end)),
-            change.text
-          );
-        }
-        if (!(await vscode.workspace.applyEdit(edit))) {
-          session.slots = previousSlots;
-          return;
-        }
-        if (changes.respelled) {
-          // A class was written with other quotes: show the classes as written.
-          const written = attributeAt(session.source, session.nameStart);
-          if (written) session.slots = createSlots(written.candidates.map((candidate) => candidate.value), session.context);
-          await this.replaceSheet(sheet, this.render(session).text);
-          return;
-        }
-      }
-      if (plan.sheet.length) {
-        const edit = new vscode.WorkspaceEdit();
-        for (const change of plan.sheet) {
-          edit.replace(sheet.uri, new vscode.Range(sheet.positionAt(change.start), sheet.positionAt(change.end)), change.text);
-        }
-        await vscode.workspace.applyEdit(edit);
-      }
-      await sheet.save();
-    } finally {
-      this.applying -= 1;
+    const source = session.source;
+    const sourceText = source.getText();
+    const attribute = findAttribute(sourceText, session.nameStart);
+    if (!attribute) {
+      this.warn(session, `${session.attributeName} is no longer where it was. Open Edit in CSS on it again.`);
+      return;
     }
+
+    const edit = new vscode.WorkspaceEdit();
+    let slots = plan.slots;
+    let rendered: string | undefined;
+    if (plan.source.length) {
+      let changes: AttributeEdits;
+      try {
+        changes = attributeEdits(sourceText, attribute, plan.source);
+      } catch (error) {
+        // The source stays as it is; warn once until an edit succeeds.
+        this.warn(session, String((error as Error).message));
+        return;
+      }
+      session.warning = undefined;
+      for (const change of changes.edits) {
+        edit.replace(source.uri, new vscode.Range(source.positionAt(change.start), source.positionAt(change.end)), change.text);
+      }
+      if (changes.respelled) {
+        // A class was written with other quotes: show the classes as written.
+        const written = findAttribute(applyEdits(sourceText, changes.edits), session.nameStart);
+        if (written) {
+          slots = createSlots(written.candidates.map((candidate) => candidate.value), session.context);
+          rendered = this.render(session, slots).text;
+        }
+      }
+    }
+    if (rendered !== undefined) {
+      edit.replace(sheet.uri, new vscode.Range(0, 0, sheet.lineCount, 0), rendered);
+    } else {
+      for (const change of plan.sheet) {
+        edit.replace(sheet.uri, new vscode.Range(sheet.positionAt(change.start), sheet.positionAt(change.end)), change.text);
+      }
+    }
+
+    // Set before the edit, so that its source change matches what is shown.
+    const previous = session.slots;
+    session.slots = slots;
+    if (!(await vscode.workspace.applyEdit(edit))) {
+      if (session.slots === slots) session.slots = previous;
+      session.rejected = (session.rejected ?? 0) + 1;
+      if (session.rejected < 3) this.scheduleSync(session);
+      else this.warn(session, `The change could not be applied to ${basename(source.uri.path)}.`);
+      return;
+    }
+    session.rejected = 0;
+    await sheet.save();
   }
 
   /** Keeps the session pointing at its attribute and refreshes the sheet after outside edits. */
-  private async onSourceChanged(session: Session, event: vscode.TextDocumentChangeEvent): Promise<void> {
+  private onSourceChanged(session: Session, event: vscode.TextDocumentChangeEvent): void {
     for (const change of event.contentChanges) {
       if (change.rangeOffset + change.rangeLength <= session.nameStart) {
         session.nameStart += change.text.length - change.rangeLength;
       }
     }
-    const attribute = attributeAt(session.source, session.nameStart);
+    const attribute = findAttribute(event.document.getText(), session.nameStart);
     const sheet = this.sheetDocument(session);
     if (!attribute || !sheet) return;
 
@@ -321,7 +364,7 @@ export class ClassEditor implements vscode.Disposable {
     const shown = [...new Set(session.slots.flatMap((slot) => slot.classes))].join(" ");
     if (current === shown) return;
     session.slots = createSlots(attribute.candidates.map((candidate) => candidate.value), session.context);
-    await this.replaceSheet(sheet, this.render(session).text);
+    this.refreshSheet(session, sheet).catch((error) => console.error("tailwind-class-editor: refresh failed", error));
   }
 
   private sheetDocument(session: Session): vscode.TextDocument | undefined {
@@ -329,16 +372,21 @@ export class ClassEditor implements vscode.Disposable {
     return vscode.workspace.textDocuments.find((document) => document.uri.toString() === key);
   }
 
-  private async replaceSheet(sheet: vscode.TextDocument, text: string): Promise<void> {
-    if (sheet.getText() === text) return;
-    this.applying += 1;
-    try {
+  /**
+   * Renders the session's classes into the sheet. Retried when the sheet
+   * changed meanwhile: a sheet left behind its slots would make the next sync
+   * undo the source change that the slots already show.
+   */
+  private async refreshSheet(session: Session, sheet: vscode.TextDocument): Promise<void> {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const text = this.render(session).text;
+      if (sheet.isClosed || sheet.getText() === text) return;
       const edit = new vscode.WorkspaceEdit();
       edit.replace(sheet.uri, new vscode.Range(0, 0, sheet.lineCount, 0), text);
-      await vscode.workspace.applyEdit(edit);
-      await sheet.save();
-    } finally {
-      this.applying -= 1;
+      if (await vscode.workspace.applyEdit(edit)) {
+        await sheet.save();
+        return;
+      }
     }
   }
 }
@@ -354,7 +402,11 @@ class ClassCompletionItem extends vscode.CompletionItem {
 }
 
 function attributeAt(document: vscode.TextDocument, nameStart: number): ClassAttribute | undefined {
-  return extractClassAttributes(document.getText()).find((attribute) => attribute.nameStart === nameStart);
+  return findAttribute(document.getText(), nameStart);
+}
+
+function findAttribute(text: string, nameStart: number): ClassAttribute | undefined {
+  return extractClassAttributes(text).find((attribute) => attribute.nameStart === nameStart);
 }
 
 /** In-memory files backing the sheets, so they open as writable CSS documents. */

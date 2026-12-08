@@ -6,6 +6,10 @@
   `"btn-" + variant`, are no longer reported as unknown classes. Adding a
   class no longer splits them: `` `p-${size}` `` used to become
   `` `p- mt-2${size}` ``.
+- The CSS editor no longer drops changes typed while it applies the previous
+  one, and two CSS editors of one file stay attached to their attributes when
+  one of them changes the length of the code above the other. When the
+  attribute is gone, a warning says so instead of edits being ignored.
 
 ## 0.2.0
 
