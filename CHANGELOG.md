@@ -14,6 +14,11 @@
   properties are no longer read as classes. In
   `className={buttonVariants({ variant: "ghost" })}`, `ghost` was reported as
   unknown, and deleting its rule in the CSS editor emptied the argument.
+- Template syntax in `class` values is no longer reported as unknown classes:
+  Svelte `{active ? 'on' : ''}`, `{{ extra }}`, `{% if a %}`, `<%= extra %>`
+  and the like. Strings in a Svelte expression are read as conditional
+  classes, and a class glued to template syntax, as in `btn-{variant}`, is
+  skipped.
 
 ## 0.2.0
 

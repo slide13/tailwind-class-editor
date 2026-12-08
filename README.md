@@ -155,11 +155,15 @@ The extension reads the static class names in `class`, `className` and Vue's
 - string arguments of class helpers (`cn`, `clsx`, `classnames`, `classNames`,
   `cx`, `twMerge`, `twJoin`, `tw`) inside the attribute:
   `className={cn("p-4", active && "flex")}`;
+- strings in Svelte expressions inside an attribute value:
+  `class="card {active ? 'bg-brand' : ''}"`;
 - Vue arrays and objects with quoted keys:
   `:class="['p-4', { 'font-bold': active }]"`.
 
 Arguments of other functions, such as `buttonVariants({ variant: "ghost" })`,
 and values of object properties are not class names and are not read.
+Template syntax in an attribute value, such as `{{ … }}`, `{% … %}`,
+`<%= … %>` or `<?= … ?>`, is skipped.
 
 Unknown classes are reported as `unknown-tailwind-class` warnings with the
 exact range of the class.
@@ -199,8 +203,8 @@ when a CSS file or the settings change.
   same goes for unquoted Vue object keys (`{ active: isActive }`), Svelte
   `class:` directives, and class strings outside an attribute, such as `cva()`
   definitions. Parts of class names built at runtime, such as
-  `` `p-${size}` `` or `"btn-" + variant`, are skipped, and an added class
-  never splits them.
+  `` `p-${size}` ``, `"btn-" + variant` or `btn-{variant}`, are skipped, and
+  an added class never splits them.
 - The CSS editor shows each class as a flat rule: variants such as `md:` live
   in the selector name, without their `@media` wrapper.
 - Rem values are converted to px with a 16px root font size.

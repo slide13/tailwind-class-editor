@@ -50,6 +50,14 @@ describe("attributeEdits: where classes are added", () => {
     expect(syntaxErrors(result.text)).toEqual([]);
   });
 
+  it.each([
+    [`<div class="card {active ? 'on' : ''}"></div>`, `<div class="card p-4 {active ? 'on' : ''}"></div>`],
+    [`<div class="btn-{variant}"></div>`, `<div class="btn-{variant} p-4"></div>`],
+    [`<div class="{{ extra }}"></div>`, `<div class="{{ extra }} p-4"></div>`]
+  ])("keeps template syntax in attribute values whole: %s", (source, expected) => {
+    expect(edit(source, add("p-4")).text).toBe(expected);
+  });
+
   it("refuses to add into a string joined to other text on both sides", () => {
     const source = 'const a = <div className={size + "-" + tone} />;';
     expect(() => edit(source, add("p-4"))).toThrow(/p-4 was not added: the strings in className .* joined to other text/);

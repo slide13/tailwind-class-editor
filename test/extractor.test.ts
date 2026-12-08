@@ -65,6 +65,24 @@ describe("extractClassCandidates", () => {
   });
 
   it.each([
+    [`<div class="card {active ? 'bg-red-500' : ''} p-4"></div>`, ["card", "bg-red-500", "p-4"]],
+    [`<div class="btn-{variant} flex"></div>`, ["flex"]],
+    [`<div class="btn {{ extra }} p-2"></div>`, ["btn", "p-2"]],
+    [`<div class="btn {% if a %}active{% endif %}"></div>`, ["btn"]],
+    [`<div class="{{- size -}}:p-2 <%= extra %> <?= $more ?> m-1"></div>`, ["m-1"]],
+    [`<div class="[&>*]:p-4 content-['{']"></div>`, ["[&>*]:p-4", "content-['{']"]],
+    [`<div class="bg-[{{ color }}] p-4"></div>`, ["p-4"]],
+    ["html`<div class=\"card ${active ? 'on' : ''}\">`", ["card", "on"]]
+  ])("skips template syntax in attribute values: %s", (source, expected) => {
+    expect(values(source)).toEqual(expected);
+  });
+
+  it("ends an unclosed expression in an attribute value at the attribute's quote", () => {
+    const source = `<div class="card {active ? 'on'"></div><p class="m-2"></p>`;
+    expect(values(source)).toEqual(["card", "on", "m-2"]);
+  });
+
+  it.each([
     ['<div className={status === "ready" ? "flex" : "hidden"} />', ["flex", "hidden"]],
     ["<div className={'idle' !== status && 'opacity-50'} />", ["opacity-50"]],
     ['<div className={cn("p-4", size > "md" && "text-lg")} />', ["p-4", "text-lg"]],

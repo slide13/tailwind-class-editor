@@ -14,7 +14,7 @@ export interface ClassString {
   close: number;
   /** The delimiter: `"`, `'` or a backtick. */
   quote: string;
-  /** Quote of the enclosing HTML attribute when the string is inside one (Vue `:class="…"`). */
+  /** Quote of the enclosing HTML attribute when the string is inside one (Vue `:class="…"`, Svelte `class="{…}"`). */
   outer?: string;
   /**
    * Whether its classes always apply: false in a branch of a condition, after
@@ -49,7 +49,7 @@ interface Scan {
   text: string;
   output: ClassCandidate[];
   strings: ClassString[];
-  /** Quote of the HTML attribute around a Vue expression. */
+  /** Quote of the HTML attribute around the expression: Vue `:class`, or Svelte `{…}` in `class`. */
   outer?: string;
 }
 
@@ -98,7 +98,7 @@ export function extractClassAttributes(text: string): ClassAttribute[] {
         scan.outer = opener;
         scanExpression(scan, valueStart + 1, opener, true);
       } else {
-        scanString(scan, valueStart, true);
+        scanString(scan, valueStart, true, true);
       }
     } else if (opener === "{") {
       scanExpression(scan, valueStart + 1, "}", true);
@@ -164,8 +164,8 @@ function scanExpression(scan: Scan, from: number, closer: string, unconditional:
     const character = text[index]!;
     const frame = frames[frames.length - 1]!;
 
-    // A Vue expression ends at its attribute's quote, however deep.
-    if (character === closer && (frames.length === 1 || closer !== "}")) return index;
+    // An expression in an HTML attribute ends at the attribute's quote, however deep.
+    if (character === scan.outer || (character === closer && frames.length === 1)) return index;
     if (")]}".includes(character)) {
       const depth = frames.map((entry) => entry.closer).lastIndexOf(character);
       if (depth === 0) return index;
@@ -245,7 +245,11 @@ function isComparisonOperand(text: string, start: number, end: number): boolean 
   );
 }
 
-function scanString(scan: Scan, opening: number, unconditional: boolean): number {
+/**
+ * Scans a string literal and collects its classes. A `markup` string is the
+ * value of an HTML-like attribute, which may hold template syntax.
+ */
+function scanString(scan: Scan, opening: number, unconditional: boolean, markup = false): number {
   const { text } = scan;
   const quote = text[opening]!;
   const group = scan.strings.length;
@@ -255,6 +259,8 @@ function scanString(scan: Scan, opening: number, unconditional: boolean): number
   scan.strings.push(string);
   let chunkStart = opening + 1;
   let gluedStart = string.joinedBefore === true;
+  // Inside the brackets of an arbitrary value, a lone brace is part of the class.
+  let brackets = 0;
 
   for (let index = opening + 1; index < text.length; index += 1) {
     const character = text[index];
@@ -262,13 +268,16 @@ function scanString(scan: Scan, opening: number, unconditional: boolean): number
       index += 1;
       continue;
     }
-    if (quote === "`" && character === "$" && text[index + 1] === "{") {
+    const literal = quote === "`" && character === "$" && text[index + 1] === "{";
+    if (literal || (markup && startsTemplate(text, index, brackets === 0))) {
       tokenize(scan, chunkStart, index, group, gluedStart, true);
-      index = scanExpression(scan, index + 2, "}", unconditional);
+      index = literal ? scanExpression(scan, index + 2, "}", unconditional) : templateEnd(scan, index, quote);
       chunkStart = index + 1;
       gluedStart = true;
       continue;
     }
+    if (markup && character === "[") brackets += 1;
+    else if (markup && character === "]" && brackets > 0) brackets -= 1;
     if (character === quote) {
       string.close = index;
       if (/^\s*\+/.test(text.slice(index + 1, index + 33))) string.joinedAfter = true;
@@ -278,6 +287,37 @@ function scanString(scan: Scan, opening: number, unconditional: boolean): number
   }
 
   return text.length;
+}
+
+/** Delimited template syntax: Angular, Handlebars, Jinja, Liquid, Blade, ERB, EJS, PHP. */
+const templateDelimiters: [string, string][] = [["{{", "}}"], ["{%", "%}"], ["{#", "#}"], ["<%", "%>"], ["<?", "?>"]];
+
+/** Whether template syntax starts at `index`. A lone `{` counts only when `brace` is set. */
+function startsTemplate(text: string, index: number, brace: boolean): boolean {
+  if (brace && text[index] === "{") return true;
+  return templateDelimiters.some(([open]) => text.startsWith(open, index));
+}
+
+/**
+ * Returns the offset of the last character of the template syntax starting at
+ * `index` of a markup attribute value. Delimited syntax is skipped whole; a
+ * lone `{` starts a Svelte expression (or `${…}` in a lit template), whose
+ * strings are scanned like those of any expression.
+ */
+function templateEnd(scan: Scan, index: number, quote: string): number {
+  const { text } = scan;
+  for (const [open, close] of templateDelimiters) {
+    if (!text.startsWith(open, index)) continue;
+    const end = text.indexOf(close, index + open.length);
+    const quoteAt = text.indexOf(quote, index + open.length);
+    // Unterminated before the attribute's closing quote: it runs up to the quote.
+    if (end === -1 || (quoteAt !== -1 && quoteAt < end)) return (quoteAt === -1 ? text.length : quoteAt) - 1;
+    return end + close.length - 1;
+  }
+  // Unclosed, it ends at the attribute's quote, which then closes the value.
+  scan.outer = quote;
+  const end = scanExpression(scan, index + 1, "}", false);
+  return text[end] === "}" ? end : end - 1;
 }
 
 /**
