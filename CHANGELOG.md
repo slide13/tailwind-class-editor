@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.1
 
 - Parts of class names built at runtime, such as `` `p-${size}` `` or
   `"btn-" + variant`, are no longer reported as unknown classes. Adding a
