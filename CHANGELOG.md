@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- `@plugin` and `@config` files written as ES modules (`.mjs`, or `.js` in a
+  package with `"type": "module"`) are read again when the stylesheet is
+  loaded again; they used to keep their first version until VS Code was
+  restarted. Such files with top-level `await` no longer fail to load.
+
 ## 0.2.1
 
 - Parts of class names built at runtime, such as `` `p-${size}` `` or

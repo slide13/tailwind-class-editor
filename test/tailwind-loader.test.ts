@@ -31,6 +31,43 @@ describe("Tailwind loading", () => {
     expect(context.isValid("from-esm")).toBe(true);
   });
 
+  const plugin = (name: string, prefix = ""): string =>
+    `${prefix}export default function ({ addUtilities }) { addUtilities({ ".${name}": { color: "red" } }); }`;
+
+  it("loads ES modules again after they change", async () => {
+    const directory = await workspace({
+      "package.json": `{ "type": "module" }`,
+      "app.css": `@import "tailwindcss"; @plugin "./plugin.mjs"; @plugin "./plugin.js";`,
+      "plugin.mjs": plugin("mjs-one"),
+      "plugin.js": plugin("js-one")
+    });
+    const stylesheet = join(directory, "app.css");
+    const first = await TailwindContext.create(stylesheet);
+    expect([first.isValid("mjs-one"), first.isValid("js-one")]).toEqual([true, true]);
+
+    await writeFile(join(directory, "plugin.mjs"), plugin("mjs-two"));
+    await writeFile(join(directory, "plugin.js"), plugin("js-two"));
+    const second = await TailwindContext.create(stylesheet);
+    expect(["mjs-one", "js-one", "mjs-two", "js-two"].map((name) => second.isValid(name))).toEqual([
+      false,
+      false,
+      true,
+      true
+    ]);
+  });
+
+  it("loads ES modules with top-level await", async () => {
+    const wait = "await Promise.resolve();\n";
+    const directory = await workspace({
+      "package.json": `{ "type": "module" }`,
+      "app.css": `@import "tailwindcss"; @plugin "./plugin.mjs"; @plugin "./plugin.js";`,
+      "plugin.mjs": plugin("from-mjs", wait),
+      "plugin.js": plugin("from-js", wait)
+    });
+    const context = await TailwindContext.create(join(directory, "app.css"));
+    expect([context.isValid("from-mjs"), context.isValid("from-js")]).toEqual([true, true]);
+  });
+
   it("falls back to bundled Tailwind stylesheets outside a project", async () => {
     const outside = await workspace({ "app.css": `@import "tailwindcss";` }, tmpdir());
     const stylesheet = join(outside, "app.css");
