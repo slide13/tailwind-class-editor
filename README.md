@@ -182,7 +182,7 @@ exact range of the class.
 | --- | --- | --- |
 | `tailwindClassEditor.enable` | `true` | Report unknown Tailwind classes. |
 | `tailwindClassEditor.hover` | `true` | Show the CSS of the class list when hovering `class`/`className`. |
-| `tailwindClassEditor.stylesheet` | `""` | Path to the main Tailwind stylesheet, relative to the workspace folder. Empty: found automatically. |
+| `tailwindClassEditor.stylesheet` | `""` | Path to the main Tailwind stylesheet, relative to the workspace folder or absolute. Empty: found automatically. |
 | `tailwindClassEditor.languages` | `html`, `javascript`, `javascriptreact`, `typescript`, `typescriptreact`, `vue`, `svelte` | Language IDs to inspect. |
 | `tailwindClassEditor.debounce` | `200` | Delay in milliseconds before a changed document is checked. |
 
@@ -201,6 +201,10 @@ is loaded again when it, a stylesheet it imports, or one of its `@plugin` and
 `@config` files changes. The **Tailwind CSS Class Editor** output channel
 (**View → Output**) shows which stylesheet was loaded, and why one failed to
 load.
+
+Untitled files use the stylesheet of the first workspace folder. Files outside
+the workspace folders are checked only when `tailwindClassEditor.stylesheet`
+is an absolute path.
 
 ## Requirements and limitations
 

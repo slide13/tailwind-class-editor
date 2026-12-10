@@ -83,7 +83,7 @@
           "type": "string",
           "default": "",
           "scope": "resource",
-          "description": "Path to the main Tailwind CSS stylesheet, relative to the workspace folder. Leave empty to auto-detect it."
+          "description": "Path to the main Tailwind CSS stylesheet, relative to the workspace folder or absolute. Leave empty to auto-detect it."
         },
         "tailwindClassEditor.languages": {
           "type": "array",

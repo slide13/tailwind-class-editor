@@ -38,6 +38,10 @@
 - A CSS escape past the last Unicode character, such as `.\110000`, in a
   selector of the CSS editor no longer stops the sync and completion with an
   error. Like `\0` and surrogates, it is read as U+FFFD, as CSS does.
+- Untitled files are checked, and their class lists shown on hover, with the
+  stylesheet of the first workspace folder. Files outside the workspace
+  folders are checked when `tailwindClassEditor.stylesheet` is an absolute
+  path. Neither was checked before.
 
 ## 0.2.1
 

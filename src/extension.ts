@@ -224,10 +224,9 @@ async function loadContext(
   { stylesheets, contexts }: Caches,
   log: vscode.LogOutputChannel
 ): Promise<TailwindContext | undefined> {
-  const config = configuration(document.uri);
   let stylesheet: string | undefined;
   try {
-    stylesheet = await findStylesheet(document.uri, config.get<string>("stylesheet", ""), stylesheets);
+    stylesheet = await findStylesheet(document.uri, stylesheets);
   } catch (error) {
     log.error("Failed to look for the Tailwind CSS stylesheet:", error);
     return undefined;
@@ -248,16 +247,19 @@ function isIgnored(file: vscode.Uri, folder: vscode.WorkspaceFolder): boolean {
   return folders.some((name) => ignoredFolderNames.includes(name));
 }
 
-async function findStylesheet(
-  documentUri: vscode.Uri,
-  configuredPath: string,
-  stylesheets: StylesheetLocator
-): Promise<string | undefined> {
-  const folder = vscode.workspace.getWorkspaceFolder(documentUri);
+/**
+ * The configured or auto-detected stylesheet of the document's workspace
+ * folder: for an untitled document, the first folder. A file outside the
+ * folders has one only when the setting is an absolute path.
+ */
+async function findStylesheet(documentUri: vscode.Uri, stylesheets: StylesheetLocator): Promise<string | undefined> {
+  const folder =
+    vscode.workspace.getWorkspaceFolder(documentUri) ??
+    (documentUri.scheme === "untitled" ? vscode.workspace.workspaceFolders?.[0] : undefined);
+  const configuredPath = configuration(folder?.uri ?? documentUri).get<string>("stylesheet", "");
+  if (configuredPath && isAbsolute(configuredPath)) return configuredPath;
   if (!folder) return undefined;
-  if (configuredPath) {
-    return isAbsolute(configuredPath) ? configuredPath : join(folder.uri.fsPath, configuredPath);
-  }
+  if (configuredPath) return join(folder.uri.fsPath, configuredPath);
   return stylesheets.locate(folder.uri.toString());
 }
 

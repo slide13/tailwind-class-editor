@@ -1,4 +1,7 @@
 import * as assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import * as vscode from "vscode";
 
 async function waitForDiagnostics(uri: vscode.Uri, timeoutMs = 20000): Promise<vscode.Diagnostic[]> {
@@ -324,6 +327,42 @@ async function checkPluginReload(): Promise<void> {
   console.log("  ✓ a changed ES module plugin is loaded again");
 }
 
+async function checkUntitled(): Promise<void> {
+  const document = await vscode.workspace.openTextDocument({
+    language: "html",
+    content: '<div class="flex untitled-typo"></div>\n'
+  });
+  await vscode.window.showTextDocument(document);
+  try {
+    const diagnostics = await waitForDiagnostics(document.uri, 10000);
+    const reported = diagnostics.map((d) => document.getText(d.range));
+    assert.deepEqual(reported, ["untitled-typo"], "an untitled document is not checked with the first folder's stylesheet");
+  } finally {
+    await vscode.commands.executeCommand("workbench.action.revertAndCloseActiveEditor");
+  }
+  console.log("  ✓ an untitled document is checked with the first folder's stylesheet");
+}
+
+async function checkOutsideFolder(): Promise<void> {
+  const folder = vscode.workspace.workspaceFolders![0]!;
+  const directory = await mkdtemp(join(tmpdir(), "tailwind-class-editor-"));
+  const file = vscode.Uri.file(join(directory, "Outside.html"));
+  await vscode.workspace.fs.writeFile(file, new TextEncoder().encode('<div class="flex outside-typo"></div>\n'));
+  const settings = vscode.workspace.getConfiguration("tailwindClassEditor");
+  try {
+    const document = await vscode.workspace.openTextDocument(file);
+    await vscode.window.showTextDocument(document);
+    await settings.update("stylesheet", vscode.Uri.joinPath(folder.uri, "app.css").fsPath, vscode.ConfigurationTarget.Global);
+    const reported = (await waitForDiagnostics(file, 10000)).map((d) => document.getText(d.range));
+    assert.deepEqual(reported, ["outside-typo"], "a file outside the folders is not checked with an absolute stylesheet");
+  } finally {
+    await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
+    await settings.update("stylesheet", undefined, vscode.ConfigurationTarget.Global);
+    await rm(directory, { recursive: true, force: true });
+  }
+  console.log("  ✓ a file outside the folders is checked with an absolute stylesheet path");
+}
+
 async function checkClosedWhileLoading(): Promise<void> {
   const folder = vscode.workspace.workspaceFolders![0]!;
   const plugin = vscode.Uri.joinPath(folder.uri, "src/Plugin.html");
@@ -370,5 +409,7 @@ export async function run(): Promise<void> {
   await checkSaveAfterPause();
   await checkTwoSheetsOfOneFile();
   await checkPluginReload();
+  await checkUntitled();
+  await checkOutsideFolder();
   await checkClosedWhileLoading();
 }
