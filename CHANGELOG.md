@@ -35,6 +35,9 @@
 - The extension starts in any workspace with a CSS file, so files of a
   language added to `tailwindClassEditor.languages`, such as `astro`, are
   checked without first opening a file of a default language.
+- A CSS escape past the last Unicode character, such as `.\110000`, in a
+  selector of the CSS editor no longer stops the sync and completion with an
+  error. Like `\0` and surrogates, it is read as U+FFFD, as CSS does.
 
 ## 0.2.1
 

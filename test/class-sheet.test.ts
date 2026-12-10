@@ -24,6 +24,11 @@ describe("selectors", () => {
     expect(escapeClassName("2xl:p-4")).toBe("\\32 xl\\:p-4");
   });
 
+  it.each(["\\110000", "\\0", "\\d800", "\\ffffff"])("reads the escape %s as U+FFFD, as CSS does", (escape) => {
+    expect(parseSelector(`.a${escape} b`)).toEqual(["a�b"]);
+    expect(parseSheet(`.${escape} {}`)).toBeDefined();
+  });
+
   it("accepts unescaped Tailwind syntax", () => {
     expect(parseSelector(".md:hover:p-4")).toEqual(["md:hover:p-4"]);
     expect(parseSelector(".w-1/2.p-2.5")).toEqual(["w-1/2", "p-2.5"]);

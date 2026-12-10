@@ -217,6 +217,16 @@ export function formatSelector(classes: string[]): string {
 }
 
 /**
+ * The character of a CSS escape such as `\3a`, from its hex digits. As in
+ * CSS, zero, a surrogate or a number past U+10FFFF stands for U+FFFD.
+ */
+export function escapedCharacter(hex: string): string {
+  const code = parseInt(hex, 16);
+  const valid = code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff);
+  return String.fromCodePoint(valid ? code : 0xfffd);
+}
+
+/**
  * `.md\:p-4.grid` → ["md:p-4", "grid"]; undefined for anything that is not a
  * compound class selector. Unescaped Tailwind syntax is accepted too
  * (`.md:p-4`, `.w-1/2`, `.p-2.5`, `.bg-[url(a.png)]`).
@@ -233,7 +243,7 @@ export function parseSelector(selector: string): string[] | undefined {
     if (character === "\\") {
       const hex = /^[0-9a-fA-F]{1,6} ?/.exec(text.slice(index + 1));
       if (hex) {
-        value += String.fromCodePoint(parseInt(hex[0], 16));
+        value += escapedCharacter(hex[0]);
         index += hex[0].length;
       } else if (index + 1 < text.length) {
         value += text[index + 1];

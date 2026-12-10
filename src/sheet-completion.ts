@@ -1,3 +1,5 @@
+import { escapedCharacter } from "./class-sheet.js";
+
 /** Where a Tailwind class name is being typed in a class sheet selector. */
 export interface SelectorCompletion {
   /** Range of the class name to replace (without its leading dot). */
@@ -88,6 +90,6 @@ export function variantPrefix(token: string): string {
 
 function unescape(text: string): string {
   return text.replace(/\\(?:([0-9a-fA-F]{1,6}) ?|([\s\S]))/g, (_, hex: string | undefined, character: string) =>
-    hex ? String.fromCodePoint(parseInt(hex, 16)) : character
+    hex ? escapedCharacter(hex) : character
   );
 }
