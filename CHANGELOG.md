@@ -18,6 +18,9 @@
   and other save participants, which rewrote the CSS editor as you typed.
 - In a multi-root workspace, `stylesheet`, `enable`, `hover` and `languages`
   can be set per folder; folder values used to be ignored.
+- **Tailwind: Edit Classes as CSS** opens the CSS editor only when the cursor
+  is in a class attribute, its name or its value. With the cursor elsewhere,
+  it used to open an empty attribute such as `class=""` higher up in the file.
 
 ## 0.2.1
 

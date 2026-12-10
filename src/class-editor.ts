@@ -9,7 +9,7 @@ import {
   renderSheet,
   type Slot
 } from "./class-sheet.js";
-import { extractClassAttributes, findClassAttributeAt, type ClassAttribute } from "./extractor.js";
+import { extractClassAttributes, findClassAttributeAround, type ClassAttribute } from "./extractor.js";
 import { selectorCompletionAt } from "./sheet-completion.js";
 import type { TailwindContext } from "./tailwind-context.js";
 
@@ -99,17 +99,7 @@ export class ClassEditor implements vscode.Disposable {
     if (!editor) return;
     const document = editor.document;
     const offset = document.offsetAt(editor.selection.active);
-    const text = document.getText();
-    // Anywhere inside the attribute: the nearest attribute that starts before the cursor.
-    const attribute =
-      findClassAttributeAt(text, offset) ??
-      extractClassAttributes(text)
-        .filter((candidate) => candidate.nameStart <= offset)
-        .filter((candidate) => {
-          const last = candidate.candidates[candidate.candidates.length - 1];
-          return !last || offset <= last.end + 1;
-        })
-        .pop();
+    const attribute = findClassAttributeAround(document.getText(), offset);
     if (!attribute) {
       void vscode.window.showInformationMessage("Place the cursor on a class or className attribute.");
       return;

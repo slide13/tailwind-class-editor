@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { extractClassAttributes, extractClassCandidates } from "../src/extractor.js";
+import { extractClassAttributes, extractClassCandidates, findClassAttributeAround } from "../src/extractor.js";
 
 const values = (source: string): string[] =>
   extractClassCandidates(source).map((candidate) => candidate.value);
@@ -91,6 +91,18 @@ describe("extractClassCandidates", () => {
     ["<div className={/* it's */ 'flex'} />", ["flex"]]
   ])("skips strings that are compared or used as keys: %s", (source, expected) => {
     expect(values(source)).toEqual(expected);
+  });
+
+  it("finds the attribute whose name or value covers an offset", () => {
+    const source = '<div class=""></div>\n<p>text</p>\n<b className={cn("flex", on && "p-4")}>bold</b>';
+    const at = (marker: string, shift = 0): string | undefined =>
+      findClassAttributeAround(source, source.indexOf(marker) + shift)?.name;
+    expect(at("<p>")).toBeUndefined();
+    expect(at("class=")).toBe("class");
+    expect(at('""', 1)).toBe("class");
+    expect(at("className")).toBe("className");
+    expect(at('"p-4")', 5)).toBe("className");
+    expect(at("bold")).toBeUndefined();
   });
 
   it.each([
