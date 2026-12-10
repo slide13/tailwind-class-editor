@@ -42,6 +42,9 @@
   stylesheet of the first workspace folder. Files outside the workspace
   folders are checked when `tailwindClassEditor.stylesheet` is an absolute
   path. Neither was checked before.
+- A CSS editor whose file was closed and later opened again, for example
+  after it changed on disk, applies its changes to the file as it is now,
+  instead of at offsets of its old text.
 
 ## 0.2.1
 

@@ -41,7 +41,8 @@ export type ContextLoader = (document: vscode.TextDocument) => Promise<TailwindC
 
 interface Session {
   sheetUri: vscode.Uri;
-  source: vscode.TextDocument;
+  /** A URI, not the document: a document closed and opened again is a new object. */
+  sourceUri: vscode.Uri;
   attributeName: string;
   nameStart: number;
   slots: Slot[];
@@ -140,7 +141,7 @@ export class ClassEditor implements vscode.Disposable {
     });
     const session: Session = {
       sheetUri,
-      source,
+      sourceUri: source.uri,
       attributeName: attribute.name,
       nameStart: args.nameStart,
       slots: createSlots(attribute.candidates.map((candidate) => candidate.value), context),
@@ -233,7 +234,7 @@ export class ClassEditor implements vscode.Disposable {
 
   private render(session: Session, slots = session.slots): ReturnType<typeof renderSheet> {
     const header =
-      `${session.attributeName} in ${basename(session.source.uri.path)}. ` +
+      `${session.attributeName} in ${basename(session.sourceUri.path)}. ` +
       "Edit values or class names; changes apply as you type. " +
       "Add a class: start a rule with \".\" and pick a class, or write { declarations }.";
     return renderSheet(header, slots, session.context);
@@ -256,7 +257,7 @@ export class ClassEditor implements vscode.Disposable {
     }
 
     for (const tracked of this.sessions.values()) {
-      if (tracked.source.uri.toString() === key) this.onSourceChanged(tracked, event);
+      if (tracked.sourceUri.toString() === key) this.onSourceChanged(tracked, event);
     }
   }
 
@@ -321,6 +322,8 @@ export class ClassEditor implements vscode.Disposable {
    * either has changed since, VS Code rejects the edit and the sync runs again.
    */
   private async sync(session: Session): Promise<void> {
+    // The document as it is now, opened again if it was closed.
+    const source = await vscode.workspace.openTextDocument(session.sourceUri);
     const sheet = this.sheetDocument(session);
     if (!sheet || this.sessions.get(session.sheetUri.toString()) !== session) return;
     const rules = parseSheet(sheet.getText());
@@ -329,7 +332,6 @@ export class ClassEditor implements vscode.Disposable {
     if (plan.pending) return;
     if (plan.source.length === 0 && plan.sheet.length === 0) return;
 
-    const source = session.source;
     const sourceText = source.getText();
     const attribute = findAttribute(sourceText, session.nameStart);
     if (!attribute) {
