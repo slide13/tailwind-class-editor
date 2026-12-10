@@ -32,6 +32,9 @@
 - The **Tailwind CSS Class Editor** output channel shows which stylesheet was
   loaded, and errors such as a stylesheet or plugin that failed to load. They
   used to go only to the extension host log, once for each open file.
+- The extension starts in any workspace with a CSS file, so files of a
+  language added to `tailwindClassEditor.languages`, such as `astro`, are
+  checked without first opening a file of a default language.
 
 ## 0.2.1
 

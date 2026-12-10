@@ -59,7 +59,8 @@
     "onLanguage:typescript",
     "onLanguage:typescriptreact",
     "onLanguage:vue",
-    "onLanguage:svelte"
+    "onLanguage:svelte",
+    "workspaceContains:**/*.css"
   ],
   "main": "./dist/extension.js",
   "contributes": {
