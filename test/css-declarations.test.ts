@@ -40,18 +40,44 @@ describe("parseDeclarations", () => {
   it("rejects text without a property", () => {
     expect(parseDeclarations("garbage")).toHaveProperty("error");
   });
+
+  it("lowercases property names except custom ones", () => {
+    expect(parseDeclarations("COLOR: Red; --myVar: 1px")).toEqual({
+      declarations: [
+        { property: "color", value: "Red" },
+        { property: "--myVar", value: "1px" }
+      ]
+    });
+  });
 });
 
 describe("declarationsSignature", () => {
+  const signature = (text: string): string => {
+    const parsed = parseDeclarations(text);
+    if ("error" in parsed) throw new Error(parsed.error);
+    return declarationsSignature(parsed.declarations, lookup);
+  };
+
   it("treats equivalent lengths as equal", () => {
-    const signature = (text: string): string => {
-      const parsed = parseDeclarations(text);
-      if ("error" in parsed) throw new Error(parsed.error);
-      return declarationsSignature(parsed.declarations, lookup);
-    };
     expect(signature("padding: calc(var(--spacing) * 6)")).toBe(signature("padding: 24px"));
     expect(signature("padding: 1.5rem; margin: 0rem")).toBe(signature("margin: 0; padding: 24px"));
     expect(signature("padding: 1rem")).not.toBe(signature("padding: 1.5rem"));
+  });
+
+  it("ignores the case of keywords, colors and functions", () => {
+    expect(signature("DISPLAY: GRID; color: #FFF")).toBe(signature("display: grid; color: #fff"));
+    expect(signature("background-image: URL( /a.png )")).toBe(signature("background-image: url(/a.png)"));
+  });
+
+  it.each([
+    ["content: 'OK'", "content: 'ok'"],
+    ['font-feature-settings: "SS01"', 'font-feature-settings: "ss01"'],
+    ["background-image: url(/Hero.png)", "background-image: url(/hero.png)"],
+    ["color: var(--Brand)", "color: var(--brand)"],
+    ["--myVar: 1px", "--myvar: 1px"],
+    ["--my-var: Foo", "--my-var: foo"]
+  ])("keeps the case of strings, URLs and custom properties: %s", (written, changed) => {
+    expect(signature(written)).not.toBe(signature(changed));
   });
 });
 

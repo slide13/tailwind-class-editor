@@ -59,7 +59,8 @@
     "onLanguage:typescript",
     "onLanguage:typescriptreact",
     "onLanguage:vue",
-    "onLanguage:svelte"
+    "onLanguage:svelte",
+    "workspaceContains:**/*.css"
   ],
   "main": "./dist/extension.js",
   "contributes": {
@@ -69,20 +70,24 @@
         "tailwindClassEditor.enable": {
           "type": "boolean",
           "default": true,
+          "scope": "resource",
           "description": "Enable Tailwind class diagnostics."
         },
         "tailwindClassEditor.hover": {
           "type": "boolean",
           "default": true,
+          "scope": "resource",
           "description": "Show the generated CSS of every class in a class/className attribute when hovering the attribute name."
         },
         "tailwindClassEditor.stylesheet": {
           "type": "string",
           "default": "",
-          "description": "Workspace-relative path to the main Tailwind CSS stylesheet. Leave empty to auto-detect it."
+          "scope": "resource",
+          "description": "Path to the main Tailwind CSS stylesheet, relative to the workspace folder or absolute. Leave empty to auto-detect it."
         },
         "tailwindClassEditor.languages": {
           "type": "array",
+          "scope": "resource",
           "items": {
             "type": "string"
           },

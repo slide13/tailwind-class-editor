@@ -143,6 +143,8 @@ While you type:
   (`.md:p-4`, `.w-1/2`).
 - The sync works both ways: when the attribute changes in your code, the CSS
   editor is refreshed.
+- The CSS editor is saved a second after you stop typing, so format on save
+  does not rewrite it as you type.
 
 ## Where classes are read
 
@@ -180,16 +182,29 @@ exact range of the class.
 | --- | --- | --- |
 | `tailwindClassEditor.enable` | `true` | Report unknown Tailwind classes. |
 | `tailwindClassEditor.hover` | `true` | Show the CSS of the class list when hovering `class`/`className`. |
-| `tailwindClassEditor.stylesheet` | `""` | Workspace-relative path to the main Tailwind stylesheet. Empty: found automatically. |
+| `tailwindClassEditor.stylesheet` | `""` | Path to the main Tailwind stylesheet, relative to the workspace folder or absolute. Empty: found automatically. |
 | `tailwindClassEditor.languages` | `html`, `javascript`, `javascriptreact`, `typescript`, `typescriptreact`, `vue`, `svelte` | Language IDs to inspect. |
 | `tailwindClassEditor.debounce` | `200` | Delay in milliseconds before a changed document is checked. |
 
+In a multi-root workspace, every setting except `debounce` can be set per
+folder, for example a different `stylesheet` for each.
+
 The stylesheet is found automatically among the CSS files of the workspace
-folder, outside `node_modules`, `dist`, `build` and `.git`: a file that imports
-`tailwindcss`, otherwise one that contains `@theme` or `@utility`, trying
-files closer to the folder root first. If your project has several, set
+folder, outside folders of dependencies and build output (`node_modules`,
+`dist`, `build`, `out`, `coverage`, `.git`, `.next`, `.nuxt`, `.output`,
+`.svelte-kit`, `.turbo`, `.vercel`): a file that imports `tailwindcss`,
+otherwise one that contains `@theme` or `@utility`, trying files closer to the
+folder root first. If your project has several, set
 `tailwindClassEditor.stylesheet`. The result is remembered and looked up again
-when a CSS file or the settings change.
+when a CSS file outside those folders or the settings change. The stylesheet
+is loaded again when it, a stylesheet it imports, or one of its `@plugin` and
+`@config` files changes. The **Tailwind CSS Class Editor** output channel
+(**View → Output**) shows which stylesheet was loaded, and why one failed to
+load.
+
+Untitled files use the stylesheet of the first workspace folder. Files outside
+the workspace folders are checked only when `tailwindClassEditor.stylesheet`
+is an absolute path.
 
 ## Requirements and limitations
 
@@ -197,7 +212,8 @@ when a CSS file or the settings change.
   `tailwind.config.js` without a v4 stylesheet) are not supported.
 - The workspace must be trusted: loading the stylesheet can run JavaScript from
   its `@plugin` and `@config` rules. Plugins and configs written in TypeScript
-  are not supported.
+  are not supported. Files that a plugin or config imports itself are read
+  once: reload the window after changing them.
 - Only static classes are read. Fully dynamic values such as
   `className={styles}` are ignored, and classes cannot be added to them. The
   same goes for unquoted Vue object keys (`{ active: isActive }`), Svelte

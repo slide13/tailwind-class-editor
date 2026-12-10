@@ -75,6 +75,27 @@ describe("StylesheetLocator", () => {
     expect(source.lists).toBe(2);
   });
 
+  it("searches a folder again on refresh and tells whether the stylesheet changed", async () => {
+    const files: Record<string, string> = { "/w/app.css": '@import "tailwindcss";', "/w/main.css": "a {}" };
+    const source = memorySource(files);
+    const locator = new StylesheetLocator(source);
+    expect(await locator.locate("/w")).toBe("/w/app.css");
+    expect(await locator.refresh("/w")).toBe(false);
+
+    files["/w/app.css"] = "a {}";
+    files["/w/main.css"] = '@import "tailwindcss";';
+    expect(await locator.refresh("/w")).toBe(true);
+    expect(await locator.locate("/w")).toBe("/w/main.css");
+    expect(source.lists).toBe(3);
+  });
+
+  it("leaves a folder not searched yet on refresh", async () => {
+    const source = memorySource({ "/w/app.css": '@import "tailwindcss";' });
+    const locator = new StylesheetLocator(source);
+    expect(await locator.refresh("/w")).toBe(false);
+    expect(source.lists).toBe(0);
+  });
+
   it("does not cache a failed search", async () => {
     let fail = true;
     const locator = new StylesheetLocator({

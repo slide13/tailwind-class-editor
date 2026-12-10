@@ -38,7 +38,10 @@ Press **F5** in VS Code to start an Extension Development Host.
   backed by an in-memory file system and keeps both sides in sync.
 
 `src/stylesheet-locator.ts` picks the workspace stylesheet and caches it per
-folder; `src/extension.ts` clears it when CSS files or the settings change.
+folder, and `src/context-cache.ts` keeps each loaded design system until a
+file it was loaded from changes. `src/extension.ts` watches CSS and JavaScript
+files: a change loads again what depends on it, and a CSS change outside build
+folders makes the folder's stylesheet looked for again.
 
 Everything, including `tailwindcss`, is bundled into `dist/extension.js` by
 esbuild, so the package ships no `node_modules`.

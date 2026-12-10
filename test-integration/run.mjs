@@ -2,6 +2,7 @@ import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { existsSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { runTests } from "@vscode/test-electron";
 import console from "node:console";
 import process from "node:process";
@@ -32,12 +33,16 @@ const vscodeExecutablePath = process.env.VSCODE_DOWNLOAD
   ? undefined
   : localCandidates.find((candidate) => existsSync(candidate));
 
+const userData = join(root, ".vscode-test/user-data");
+// Tests change user settings: start without them, also after a run that was cut short.
+await rm(join(userData, "User/settings.json"), { force: true });
+
 try {
   await runTests({
     vscodeExecutablePath,
     extensionDevelopmentPath: extensionPath,
     extensionTestsPath: outfile,
-    launchArgs: [join(root, "test-integration/fixture"), "--disable-extensions", "--disable-workspace-trust", "--user-data-dir", join(root, ".vscode-test/user-data")]
+    launchArgs: [join(root, "test-integration/fixture"), "--disable-extensions", "--disable-workspace-trust", "--user-data-dir", userData]
   });
 } catch (error) {
   console.error("Integration tests failed:", error);

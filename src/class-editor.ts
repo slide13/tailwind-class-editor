@@ -9,7 +9,7 @@ import {
   renderSheet,
   type Slot
 } from "./class-sheet.js";
-import { extractClassAttributes, findClassAttributeAt, type ClassAttribute } from "./extractor.js";
+import { extractClassAttributes, findClassAttributeAround, type ClassAttribute } from "./extractor.js";
 import { selectorCompletionAt } from "./sheet-completion.js";
 import type { TailwindContext } from "./tailwind-context.js";
 
@@ -18,6 +18,12 @@ export const editClassesAtCursorCommand = "tailwindClassEditor.editClassesAtCurs
 
 const scheme = "tailwind-classes";
 const syncDelay = 300;
+/**
+ * Pause in typing after which a sheet is saved, so that it does not stay
+ * dirty. Saving runs format on save and other save participants, which must
+ * not rewrite the sheet while the user types.
+ */
+const saveDelay = 1000;
 
 export interface EditClassesArguments {
   uri: string;
@@ -31,16 +37,19 @@ export function editClassesLink(args: EditClassesArguments): string {
   return `command:${editClassesCommand}?${encodeURIComponent(JSON.stringify([args]))}`;
 }
 
-type ContextLoader = (document: vscode.TextDocument) => Promise<TailwindContext | undefined>;
+export type ContextLoader = (document: vscode.TextDocument) => Promise<TailwindContext | undefined>;
 
 interface Session {
   sheetUri: vscode.Uri;
-  source: vscode.TextDocument;
+  /** A URI, not the document: a document closed and opened again is a new object. */
+  sourceUri: vscode.Uri;
   attributeName: string;
   nameStart: number;
   slots: Slot[];
   context: TailwindContext;
+  /** A sync is due: set until it starts. */
   timer?: NodeJS.Timeout;
+  saveTimer?: NodeJS.Timeout;
   /** A sync is running; another one waits for it (`resync`). */
   syncing?: boolean;
   resync?: boolean;
@@ -60,7 +69,10 @@ export class ClassEditor implements vscode.Disposable {
   private readonly sessions = new Map<string, Session>();
   private readonly disposables: vscode.Disposable[] = [];
 
-  constructor(private readonly loadContext: ContextLoader) {
+  constructor(
+    private readonly loadContext: ContextLoader,
+    private readonly log: vscode.LogOutputChannel
+  ) {
     this.disposables.push(
       vscode.workspace.registerFileSystemProvider(scheme, this.files, { isCaseSensitive: true }),
       vscode.commands.registerCommand(editClassesCommand, (args: EditClassesArguments) => this.open(args)),
@@ -71,6 +83,7 @@ export class ClassEditor implements vscode.Disposable {
         const session = this.sessions.get(document.uri.toString());
         if (!session) return;
         clearTimeout(session.timer);
+        clearTimeout(session.saveTimer);
         this.sessions.delete(document.uri.toString());
         this.files.delete(document.uri);
       })
@@ -78,7 +91,10 @@ export class ClassEditor implements vscode.Disposable {
   }
 
   dispose(): void {
-    for (const session of this.sessions.values()) clearTimeout(session.timer);
+    for (const session of this.sessions.values()) {
+      clearTimeout(session.timer);
+      clearTimeout(session.saveTimer);
+    }
     this.disposables.forEach((disposable) => disposable.dispose());
   }
 
@@ -87,17 +103,7 @@ export class ClassEditor implements vscode.Disposable {
     if (!editor) return;
     const document = editor.document;
     const offset = document.offsetAt(editor.selection.active);
-    const text = document.getText();
-    // Anywhere inside the attribute: the nearest attribute that starts before the cursor.
-    const attribute =
-      findClassAttributeAt(text, offset) ??
-      extractClassAttributes(text)
-        .filter((candidate) => candidate.nameStart <= offset)
-        .filter((candidate) => {
-          const last = candidate.candidates[candidate.candidates.length - 1];
-          return !last || offset <= last.end + 1;
-        })
-        .pop();
+    const attribute = findClassAttributeAround(document.getText(), offset);
     if (!attribute) {
       void vscode.window.showInformationMessage("Place the cursor on a class or className attribute.");
       return;
@@ -135,15 +141,19 @@ export class ClassEditor implements vscode.Disposable {
     });
     const session: Session = {
       sheetUri,
-      source,
+      sourceUri: source.uri,
       attributeName: attribute.name,
       nameStart: args.nameStart,
       slots: createSlots(attribute.candidates.map((candidate) => candidate.value), context),
       context
     };
     const previous = this.sessions.get(sheetUri.toString());
-    if (previous) clearTimeout(previous.timer);
     this.sessions.set(sheetUri.toString(), session);
+    if (previous) {
+      clearTimeout(previous.timer);
+      clearTimeout(previous.saveTimer);
+      this.scheduleSave(session);
+    }
 
     const rendered = this.render(session);
     const open = vscode.workspace.textDocuments.find((document) => document.uri.toString() === sheetUri.toString());
@@ -224,7 +234,7 @@ export class ClassEditor implements vscode.Disposable {
 
   private render(session: Session, slots = session.slots): ReturnType<typeof renderSheet> {
     const header =
-      `${session.attributeName} in ${basename(session.source.uri.path)}. ` +
+      `${session.attributeName} in ${basename(session.sourceUri.path)}. ` +
       "Edit values or class names; changes apply as you type. " +
       "Add a class: start a rule with \".\" and pick a class, or write { declarations }.";
     return renderSheet(header, slots, session.context);
@@ -242,17 +252,43 @@ export class ClassEditor implements vscode.Disposable {
     const session = this.sessions.get(key);
     if (session) {
       this.scheduleSync(session);
+      this.scheduleSave(session);
       return;
     }
 
     for (const tracked of this.sessions.values()) {
-      if (tracked.source.uri.toString() === key) this.onSourceChanged(tracked, event);
+      if (tracked.sourceUri.toString() === key) this.onSourceChanged(tracked, event);
     }
   }
 
   private scheduleSync(session: Session): void {
     clearTimeout(session.timer);
-    session.timer = setTimeout(() => void this.runSync(session), syncDelay);
+    session.timer = setTimeout(() => {
+      session.timer = undefined;
+      void this.runSync(session);
+    }, syncDelay);
+  }
+
+  /** Saves the sheet once it has not changed for a while. */
+  private scheduleSave(session: Session): void {
+    clearTimeout(session.saveTimer);
+    session.saveTimer = setTimeout(() => void this.save(session), saveDelay);
+  }
+
+  private async save(session: Session): Promise<void> {
+    if (this.sessions.get(session.sheetUri.toString()) !== session) return;
+    // A sync is due or running: save after it.
+    if (session.timer || session.syncing) {
+      this.scheduleSave(session);
+      return;
+    }
+    const sheet = this.sheetDocument(session);
+    if (!sheet?.isDirty) return;
+    try {
+      await sheet.save();
+    } catch (error) {
+      this.log.error("Failed to save the CSS editor:", error);
+    }
   }
 
   /** Runs one sync of a session at a time; a sync requested meanwhile runs after it. */
@@ -265,7 +301,7 @@ export class ClassEditor implements vscode.Disposable {
     try {
       await this.sync(session);
     } catch (error) {
-      console.error("tailwind-class-editor: sync failed", error);
+      this.log.error("Failed to apply the CSS editor to the code:", error);
     } finally {
       session.syncing = false;
     }
@@ -286,6 +322,8 @@ export class ClassEditor implements vscode.Disposable {
    * either has changed since, VS Code rejects the edit and the sync runs again.
    */
   private async sync(session: Session): Promise<void> {
+    // The document as it is now, opened again if it was closed.
+    const source = await vscode.workspace.openTextDocument(session.sourceUri);
     const sheet = this.sheetDocument(session);
     if (!sheet || this.sessions.get(session.sheetUri.toString()) !== session) return;
     const rules = parseSheet(sheet.getText());
@@ -294,7 +332,6 @@ export class ClassEditor implements vscode.Disposable {
     if (plan.pending) return;
     if (plan.source.length === 0 && plan.sheet.length === 0) return;
 
-    const source = session.source;
     const sourceText = source.getText();
     const attribute = findAttribute(sourceText, session.nameStart);
     if (!attribute) {
@@ -346,7 +383,6 @@ export class ClassEditor implements vscode.Disposable {
       return;
     }
     session.rejected = 0;
-    await sheet.save();
   }
 
   /** Keeps the session pointing at its attribute and refreshes the sheet after outside edits. */
@@ -364,7 +400,7 @@ export class ClassEditor implements vscode.Disposable {
     const shown = [...new Set(session.slots.flatMap((slot) => slot.classes))].join(" ");
     if (current === shown) return;
     session.slots = createSlots(attribute.candidates.map((candidate) => candidate.value), session.context);
-    this.refreshSheet(session, sheet).catch((error) => console.error("tailwind-class-editor: refresh failed", error));
+    this.refreshSheet(session, sheet).catch((error) => this.log.error("Failed to refresh the CSS editor:", error));
   }
 
   private sheetDocument(session: Session): vscode.TextDocument | undefined {
@@ -383,10 +419,7 @@ export class ClassEditor implements vscode.Disposable {
       if (sheet.isClosed || sheet.getText() === text) return;
       const edit = new vscode.WorkspaceEdit();
       edit.replace(sheet.uri, new vscode.Range(0, 0, sheet.lineCount, 0), text);
-      if (await vscode.workspace.applyEdit(edit)) {
-        await sheet.save();
-        return;
-      }
+      if (await vscode.workspace.applyEdit(edit)) return;
     }
   }
 }

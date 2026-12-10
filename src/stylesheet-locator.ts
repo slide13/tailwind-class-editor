@@ -34,7 +34,8 @@ export async function pickStylesheet(
 
 /**
  * Remembers the stylesheet found in each folder, including that there is
- * none, until {@link clear} is called (on CSS or settings changes).
+ * none, until {@link refresh} (a CSS file changed) or {@link clear} (the
+ * settings changed) is called.
  */
 export class StylesheetLocator {
   private readonly found = new Map<string, Promise<string | undefined>>();
@@ -52,6 +53,22 @@ export class StylesheetLocator {
       });
     }
     return result;
+  }
+
+  /**
+   * Searches a folder again after a CSS file in it changed, and returns
+   * whether the stylesheet found differs. A folder not searched yet is left
+   * to be searched when needed.
+   */
+  async refresh(folder: string): Promise<boolean> {
+    const previous = this.found.get(folder);
+    if (!previous) return false;
+    this.found.delete(folder);
+    const [before, after] = await Promise.all([
+      previous.catch(() => undefined),
+      this.locate(folder).catch(() => undefined)
+    ]);
+    return before !== after;
   }
 
   clear(): void {

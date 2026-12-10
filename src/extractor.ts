@@ -33,6 +33,8 @@ export interface ClassAttribute {
   name: string;
   nameStart: number;
   nameEnd: number;
+  /** Offset just past the value: after its closing quote or brace. */
+  end: number;
   /** Static class candidates found in the attribute value, in source order. */
   candidates: ClassCandidate[];
   /** String literals holding classes, in order of appearance. */
@@ -93,15 +95,16 @@ export function extractClassAttributes(text: string): ClassAttribute[] {
     const opener = text[valueStart];
     const scan: Scan = { text, output: [], strings: [] };
 
+    let close: number;
     if (opener === '"' || opener === "'" || opener === "`") {
       if (name.startsWith(":")) {
         scan.outer = opener;
-        scanExpression(scan, valueStart + 1, opener, true);
+        close = scanExpression(scan, valueStart + 1, opener, true);
       } else {
-        scanString(scan, valueStart, true, true);
+        close = scanString(scan, valueStart, true, true);
       }
     } else if (opener === "{") {
-      scanExpression(scan, valueStart + 1, "}", true);
+      close = scanExpression(scan, valueStart + 1, "}", true);
     } else {
       continue;
     }
@@ -114,6 +117,7 @@ export function extractClassAttributes(text: string): ClassAttribute[] {
       name,
       nameStart,
       nameEnd: nameStart + name.length,
+      end: Math.min(close + 1, text.length),
       candidates: uniqueCandidates(scan.output),
       strings: scan.strings,
       target: target >= 0 ? target : undefined
@@ -132,6 +136,13 @@ export function findClassAttributeAt(text: string, offset: number): ClassAttribu
   return extractClassAttributes(text).find(
     (attribute) => offset >= attribute.nameStart && offset <= attribute.nameEnd
   );
+}
+
+/** Returns the class attribute whose name or value covers the given offset. */
+export function findClassAttributeAround(text: string, offset: number): ClassAttribute | undefined {
+  return extractClassAttributes(text)
+    .filter((attribute) => offset >= attribute.nameStart && offset <= attribute.end)
+    .pop();
 }
 
 /**

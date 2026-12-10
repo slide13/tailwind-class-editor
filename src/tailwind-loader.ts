@@ -1,8 +1,10 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join, posix } from "node:path";
 import { pathToFileURL } from "node:url";
+import { types } from "node:util";
 import enhancedResolve from "enhanced-resolve";
 
 /**
@@ -42,6 +44,11 @@ const moduleResolver = enhancedResolve.ResolverFactory.createResolver({
   conditionNames: ["node", "require", "import", "default"]
 });
 
+/** Forgets the files the resolvers have seen, after files were created, changed or deleted. */
+export function purgeResolverCache(): void {
+  fileSystem.purge();
+}
+
 function resolveWith(resolver: enhancedResolve.Resolver, id: string, base: string): Promise<string> {
   return new Promise((resolve, reject) => {
     resolver.resolve({}, base, id, {}, (error, result) => {
@@ -71,17 +78,35 @@ function loadBundled(name: string, bundled: BundledStylesheets | undefined): Loa
   return { path: join(bundledBase, name), base: bundledBase, content };
 }
 
-/** Loads `@plugin` and `@config` modules from the workspace. */
+/** Loads `@plugin` and `@config` modules from the workspace, as their files are now. */
 export async function loadModule(id: string, base: string): Promise<LoadedModule> {
   const path = await resolveWith(moduleResolver, id, base);
-  let exported: any;
+  const exported = path.endsWith(".mjs") ? await importModule(path) : await requireModule(path);
+  return { path, base: dirname(path), module: exported?.default ?? exported };
+}
+
+async function requireModule(path: string): Promise<any> {
+  const load = createRequire(path);
+  delete load.cache[path];
+  let exported: unknown;
   try {
-    const load = createRequire(path);
-    delete load.cache[path];
     exported = load(path);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ERR_REQUIRE_ESM" && !/\.mjs$/.test(path)) throw error;
-    exported = await import(`${pathToFileURL(path).href}?t=${Date.now()}`);
+    const code = (error as NodeJS.ErrnoException).code;
+    // An ES module that `require` cannot load: older Node, or top-level await.
+    if (code === "ERR_REQUIRE_ESM" || code === "ERR_REQUIRE_ASYNC_MODULE") return importModule(path);
+    throw error;
   }
-  return { path, base: dirname(path), module: exported?.default ?? exported };
+  // Newer Node loads ES modules with `require` too, but never again after a change.
+  return types.isModuleNamespaceObject(exported) ? importModule(path) : exported;
+}
+
+/**
+ * Imports an ES module. Node evaluates each URL once and keeps it, so the URL
+ * carries a hash of the file: a changed file is evaluated again, an unchanged
+ * one is not.
+ */
+async function importModule(path: string): Promise<any> {
+  const hash = createHash("sha256").update(await readFile(path)).digest("hex").slice(0, 16);
+  return import(`${pathToFileURL(path).href}?hash=${hash}`);
 }

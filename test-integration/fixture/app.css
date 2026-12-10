@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@plugin "./plugin.mjs";
 
 @theme {
   --color-brand: #6d28d9;

@@ -22,6 +22,10 @@ describe("selectorCompletionAt", () => {
     expect(at(".md\\:p| {}")).toMatchObject({ token: "md:p", prefix: "md:", escaped: true, needsBody: false });
   });
 
+  it("reads an escape past the last code point as U+FFFD", () => {
+    expect(at(".p\\110000|")).toMatchObject({ token: "p�", escaped: true });
+  });
+
   it("replaces the whole class name when renaming", () => {
     const text = ".p-4 {\n}";
     const site = selectorCompletionAt(text, 3)!;
