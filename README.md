@@ -143,6 +143,8 @@ While you type:
   (`.md:p-4`, `.w-1/2`).
 - The sync works both ways: when the attribute changes in your code, the CSS
   editor is refreshed.
+- The CSS editor is saved a second after you stop typing, so format on save
+  does not rewrite it as you type.
 
 ## Where classes are read
 

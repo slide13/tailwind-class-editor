@@ -13,6 +13,9 @@
 - The stylesheet is no longer looked for in `out`, `coverage`, `.next`,
   `.nuxt`, `.output`, `.svelte-kit`, `.turbo` and `.vercel`, and CSS files
   changing there no longer make the extension look for it again.
+- The CSS editor is saved once typing has paused for a second, instead of
+  right after each change it applies to the code. Saving runs format on save
+  and other save participants, which rewrote the CSS editor as you typed.
 
 ## 0.2.1
 

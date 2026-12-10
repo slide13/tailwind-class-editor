@@ -18,6 +18,12 @@ export const editClassesAtCursorCommand = "tailwindClassEditor.editClassesAtCurs
 
 const scheme = "tailwind-classes";
 const syncDelay = 300;
+/**
+ * Pause in typing after which a sheet is saved, so that it does not stay
+ * dirty. Saving runs format on save and other save participants, which must
+ * not rewrite the sheet while the user types.
+ */
+const saveDelay = 1000;
 
 export interface EditClassesArguments {
   uri: string;
@@ -40,7 +46,9 @@ interface Session {
   nameStart: number;
   slots: Slot[];
   context: TailwindContext;
+  /** A sync is due: set until it starts. */
   timer?: NodeJS.Timeout;
+  saveTimer?: NodeJS.Timeout;
   /** A sync is running; another one waits for it (`resync`). */
   syncing?: boolean;
   resync?: boolean;
@@ -71,6 +79,7 @@ export class ClassEditor implements vscode.Disposable {
         const session = this.sessions.get(document.uri.toString());
         if (!session) return;
         clearTimeout(session.timer);
+        clearTimeout(session.saveTimer);
         this.sessions.delete(document.uri.toString());
         this.files.delete(document.uri);
       })
@@ -78,7 +87,10 @@ export class ClassEditor implements vscode.Disposable {
   }
 
   dispose(): void {
-    for (const session of this.sessions.values()) clearTimeout(session.timer);
+    for (const session of this.sessions.values()) {
+      clearTimeout(session.timer);
+      clearTimeout(session.saveTimer);
+    }
     this.disposables.forEach((disposable) => disposable.dispose());
   }
 
@@ -142,8 +154,12 @@ export class ClassEditor implements vscode.Disposable {
       context
     };
     const previous = this.sessions.get(sheetUri.toString());
-    if (previous) clearTimeout(previous.timer);
     this.sessions.set(sheetUri.toString(), session);
+    if (previous) {
+      clearTimeout(previous.timer);
+      clearTimeout(previous.saveTimer);
+      this.scheduleSave(session);
+    }
 
     const rendered = this.render(session);
     const open = vscode.workspace.textDocuments.find((document) => document.uri.toString() === sheetUri.toString());
@@ -242,6 +258,7 @@ export class ClassEditor implements vscode.Disposable {
     const session = this.sessions.get(key);
     if (session) {
       this.scheduleSync(session);
+      this.scheduleSave(session);
       return;
     }
 
@@ -252,7 +269,32 @@ export class ClassEditor implements vscode.Disposable {
 
   private scheduleSync(session: Session): void {
     clearTimeout(session.timer);
-    session.timer = setTimeout(() => void this.runSync(session), syncDelay);
+    session.timer = setTimeout(() => {
+      session.timer = undefined;
+      void this.runSync(session);
+    }, syncDelay);
+  }
+
+  /** Saves the sheet once it has not changed for a while. */
+  private scheduleSave(session: Session): void {
+    clearTimeout(session.saveTimer);
+    session.saveTimer = setTimeout(() => void this.save(session), saveDelay);
+  }
+
+  private async save(session: Session): Promise<void> {
+    if (this.sessions.get(session.sheetUri.toString()) !== session) return;
+    // A sync is due or running: save after it.
+    if (session.timer || session.syncing) {
+      this.scheduleSave(session);
+      return;
+    }
+    const sheet = this.sheetDocument(session);
+    if (!sheet?.isDirty) return;
+    try {
+      await sheet.save();
+    } catch (error) {
+      console.error("tailwind-class-editor: saving the sheet failed", error);
+    }
   }
 
   /** Runs one sync of a session at a time; a sync requested meanwhile runs after it. */
@@ -346,7 +388,6 @@ export class ClassEditor implements vscode.Disposable {
       return;
     }
     session.rejected = 0;
-    await sheet.save();
   }
 
   /** Keeps the session pointing at its attribute and refreshes the sheet after outside edits. */
@@ -383,10 +424,7 @@ export class ClassEditor implements vscode.Disposable {
       if (sheet.isClosed || sheet.getText() === text) return;
       const edit = new vscode.WorkspaceEdit();
       edit.replace(sheet.uri, new vscode.Range(0, 0, sheet.lineCount, 0), text);
-      if (await vscode.workspace.applyEdit(edit)) {
-        await sheet.save();
-        return;
-      }
+      if (await vscode.workspace.applyEdit(edit)) return;
     }
   }
 }

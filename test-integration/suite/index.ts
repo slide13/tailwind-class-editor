@@ -229,29 +229,57 @@ async function closeSheetAndRevert(document: vscode.TextDocument): Promise<void>
   await vscode.commands.executeCommand("workbench.action.files.revert");
 }
 
-async function checkEditDuringSync(): Promise<void> {
+async function checkEditDuringSave(): Promise<void> {
   const folder = vscode.workspace.workspaceFolders![0]!;
   const uri = vscode.Uri.joinPath(folder.uri, "src/Sync.tsx");
   const document = (await vscode.window.showTextDocument(uri)).document;
   const sheet = await openSheet(uri, document.getText().indexOf("className"));
 
-  // Hold the save that ends the first sync, and type on meanwhile.
+  // Hold the sheet's save, as slow format on save would, and type on meanwhile.
   let armed = true;
+  let held: Promise<unknown> | undefined;
   const listener = vscode.workspace.onWillSaveTextDocument((event) => {
     if (!armed || event.document.uri.toString() !== sheet.uri.toString()) return;
     armed = false;
     setTimeout(() => void editSheet(sheet, "padding: 1rem;", "padding: 2rem;"), 100);
-    event.waitUntil(new Promise((resolve) => setTimeout(resolve, 700)));
+    held = new Promise((resolve) => setTimeout(resolve, 700));
+    event.waitUntil(held);
   });
   try {
     await editSheet(sheet, "display: flex;", "display: grid;");
-    await waitFor(() => document.getText().includes('className="grid p-8"'), `edit made during a sync was lost: ${document.getText()}`);
+    await waitFor(() => document.getText().includes('className="grid p-8"'), `edit made during a save was lost: ${document.getText()}`);
+    // Let the held save finish, so that it does not end during the next check.
+    await held;
   } finally {
     listener.dispose();
   }
 
   await closeSheetAndRevert(document);
-  console.log("  ✓ edits made while a sync runs are applied");
+  console.log("  ✓ edits made while the sheet is saved are applied");
+}
+
+async function checkSaveAfterPause(): Promise<void> {
+  const folder = vscode.workspace.workspaceFolders![0]!;
+  const uri = vscode.Uri.joinPath(folder.uri, "src/Sync.tsx");
+  const document = (await vscode.window.showTextDocument(uri)).document;
+  const sheet = await openSheet(uri, document.getText().indexOf("className"));
+  let saves = 0;
+  const listener = vscode.workspace.onDidSaveTextDocument((saved) => {
+    if (saved.uri.toString() === sheet.uri.toString()) saves += 1;
+  });
+  try {
+    await editSheet(sheet, "padding: 1rem;", "padding: 2rem;");
+    await waitFor(() => document.getText().includes('className="flex p-8"'), `edit not applied: ${document.getText()}`);
+    // Saving runs format on save: not right after a sync, while the user may still be typing.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal(saves, 0, "the sheet was saved right after the sync");
+    await waitFor(() => saves > 0 && !sheet.isDirty, "the sheet was not saved after typing paused", 5000);
+  } finally {
+    listener.dispose();
+  }
+
+  await closeSheetAndRevert(document);
+  console.log("  ✓ the sheet is saved once typing pauses");
 }
 
 async function checkTwoSheetsOfOneFile(): Promise<void> {
@@ -305,7 +333,8 @@ export async function run(): Promise<void> {
   await checkClassSheet();
   await checkEmptyAttribute();
   await checkQuotesAndConditions();
-  await checkEditDuringSync();
+  await checkEditDuringSave();
+  await checkSaveAfterPause();
   await checkTwoSheetsOfOneFile();
   await checkPluginReload();
 }
