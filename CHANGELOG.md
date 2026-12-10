@@ -21,6 +21,10 @@
 - **Tailwind: Edit Classes as CSS** opens the CSS editor only when the cursor
   is in a class attribute, its name or its value. With the cursor elsewhere,
   it used to open an empty attribute such as `class=""` higher up in the file.
+- In the CSS editor, changing only the case of a string, a URL or a custom
+  property, as in `content: 'OK'` → `'ok'`, now changes the class; it used to
+  be ignored. Custom property names keep their case: `--myVar: 1px` used to
+  become `[--myvar:1px]`.
 
 ## 0.2.1
 

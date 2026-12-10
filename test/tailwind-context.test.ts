@@ -74,6 +74,11 @@ describe("TailwindContext.rewriteClass", () => {
         classes: ["text-2xl"]
       });
       expect(rewrite("flex", "display: grid; gap: 1rem")).toEqual({ classes: ["grid", "gap-4"] });
+      expect(rewrite("flex", "DISPLAY: GRID")).toEqual({ classes: ["grid"] });
+      expect(rewrite("bg-[url(/a.png)]", "background-image: url(/A.png)")).toEqual({
+        classes: ["bg-[url(/A.png)]"]
+      });
+      expect(rewrite("[--my-var:1px]", "--myVar: 1px")).toEqual({ classes: ["[--myVar:1px]"] });
       expect(rewrite("p-4", "")).toEqual({ classes: [] });
       expect(rewrite("p-4", "garbage")).toHaveProperty("error");
     } finally {

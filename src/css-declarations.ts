@@ -41,9 +41,14 @@ export function parseDeclarations(text: string): ParseResult {
     if (!/^-?-?[A-Za-z][-\w]*$/.test(property) || !value) {
       return { error: `Expected "property: value", got "${source}"` };
     }
-    declarations.push({ property: property.toLowerCase(), value });
+    declarations.push({ property: propertyName(property), value });
   }
   return { declarations };
+}
+
+/** Property names ignore case, except those of custom properties such as `--myVar`. */
+function propertyName(property: string): string {
+  return property.startsWith("--") ? property : property.toLowerCase();
 }
 
 export function formatDeclarations(declarations: Declaration[]): string {
@@ -66,21 +71,44 @@ export function declarationsSignature(
   rootFontSize = 16
 ): string {
   return declarations
-    .map(({ property, value }) => `${property.toLowerCase()}:${normalizeValue(value, lookup, rootFontSize)}`)
+    .map(({ property, value }) => {
+      const name = propertyName(property);
+      return `${name}:${normalizeValue(value, lookup, rootFontSize, name.startsWith("--"))}`;
+    })
     .sort()
     .join(";");
 }
 
-function normalizeValue(value: string, lookup: ThemeLookup, rootFontSize: number): string {
-  return displayValue(value.replace(commentPattern, "").replace(importantPattern, ""), lookup)
-    .replace(/(^|[^\w.-])(-?(?:\d+\.?\d*|\.\d+))rem\b/gi, (_, before: string, amount: string) =>
-      `${before}${Math.round(Number(amount) * rootFontSize * 10000) / 10000}px`
-    )
-    .replace(/(^|[^\w.-])-?0+(?:\.0+)?(?:px|em|rem)?(?![\w.%])/gi, "$10")
-    .replace(/\s+/g, " ")
-    .replace(/\s*([,()/])\s*/g, "$1")
-    .trim()
-    .toLowerCase();
+/**
+ * Parts of a value that are compared as written: quoted strings, the
+ * argument of `url()`, and dashed identifiers such as `var(--myVar)`.
+ */
+const verbatimPattern = /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|(?<=\burl\(\s*)[^\s"')][^\s)]*|--[-\w]+/gi;
+
+/**
+ * Lengths in px, spacing evened out and, unless `keepCase`, the rest of the
+ * value in lowercase: keywords, units, colors and function names ignore case.
+ * So do names such as `grid-area: Header` here, though CSS keeps theirs.
+ */
+function normalizeValue(value: string, lookup: ThemeLookup, rootFontSize: number, keepCase: boolean): string {
+  const normalize = (text: string): string => {
+    const normalized = text
+      .replace(/(^|[^\w.-])(-?(?:\d+\.?\d*|\.\d+))rem\b/gi, (_, before: string, amount: string) =>
+        `${before}${Math.round(Number(amount) * rootFontSize * 10000) / 10000}px`
+      )
+      .replace(/(^|[^\w.-])-?0+(?:\.0+)?(?:px|em|rem)?(?![\w.%])/gi, "$10")
+      .replace(/\s+/g, " ")
+      .replace(/\s*([,()/])\s*/g, "$1");
+    return keepCase ? normalized : normalized.toLowerCase();
+  };
+  const resolved = displayValue(value.replace(commentPattern, "").replace(importantPattern, ""), lookup);
+  let result = "";
+  let start = 0;
+  for (const match of resolved.matchAll(verbatimPattern)) {
+    result += normalize(resolved.slice(start, match.index)) + match[0];
+    start = match.index + match[0].length;
+  }
+  return (result + normalize(resolved.slice(start))).trim();
 }
 
 export interface CandidateParts {
