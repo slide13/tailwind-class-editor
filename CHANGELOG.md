@@ -29,6 +29,9 @@
   loading no longer keeps its warnings in the Problems panel. Likewise, a
   check still waiting for the stylesheet when the settings changed no longer
   shows its outdated warnings.
+- The **Tailwind CSS Class Editor** output channel shows which stylesheet was
+  loaded, and errors such as a stylesheet or plugin that failed to load. They
+  used to go only to the extension host log, once for each open file.
 
 ## 0.2.1
 

@@ -198,7 +198,9 @@ folder root first. If your project has several, set
 `tailwindClassEditor.stylesheet`. The result is remembered and looked up again
 when a CSS file outside those folders or the settings change. The stylesheet
 is loaded again when it, a stylesheet it imports, or one of its `@plugin` and
-`@config` files changes.
+`@config` files changes. The **Tailwind CSS Class Editor** output channel
+(**View → Output**) shows which stylesheet was loaded, and why one failed to
+load.
 
 ## Requirements and limitations
 

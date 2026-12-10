@@ -37,7 +37,7 @@ export function editClassesLink(args: EditClassesArguments): string {
   return `command:${editClassesCommand}?${encodeURIComponent(JSON.stringify([args]))}`;
 }
 
-type ContextLoader = (document: vscode.TextDocument) => Promise<TailwindContext | undefined>;
+export type ContextLoader = (document: vscode.TextDocument) => Promise<TailwindContext | undefined>;
 
 interface Session {
   sheetUri: vscode.Uri;
@@ -68,7 +68,10 @@ export class ClassEditor implements vscode.Disposable {
   private readonly sessions = new Map<string, Session>();
   private readonly disposables: vscode.Disposable[] = [];
 
-  constructor(private readonly loadContext: ContextLoader) {
+  constructor(
+    private readonly loadContext: ContextLoader,
+    private readonly log: vscode.LogOutputChannel
+  ) {
     this.disposables.push(
       vscode.workspace.registerFileSystemProvider(scheme, this.files, { isCaseSensitive: true }),
       vscode.commands.registerCommand(editClassesCommand, (args: EditClassesArguments) => this.open(args)),
@@ -283,7 +286,7 @@ export class ClassEditor implements vscode.Disposable {
     try {
       await sheet.save();
     } catch (error) {
-      console.error("tailwind-class-editor: saving the sheet failed", error);
+      this.log.error("Failed to save the CSS editor:", error);
     }
   }
 
@@ -297,7 +300,7 @@ export class ClassEditor implements vscode.Disposable {
     try {
       await this.sync(session);
     } catch (error) {
-      console.error("tailwind-class-editor: sync failed", error);
+      this.log.error("Failed to apply the CSS editor to the code:", error);
     } finally {
       session.syncing = false;
     }
@@ -395,7 +398,7 @@ export class ClassEditor implements vscode.Disposable {
     const shown = [...new Set(session.slots.flatMap((slot) => slot.classes))].join(" ");
     if (current === shown) return;
     session.slots = createSlots(attribute.candidates.map((candidate) => candidate.value), session.context);
-    this.refreshSheet(session, sheet).catch((error) => console.error("tailwind-class-editor: refresh failed", error));
+    this.refreshSheet(session, sheet).catch((error) => this.log.error("Failed to refresh the CSS editor:", error));
   }
 
   private sheetDocument(session: Session): vscode.TextDocument | undefined {

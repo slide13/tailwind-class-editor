@@ -3,7 +3,7 @@ import * as vscode from "vscode";
 import bundledStylesheets from "virtual:tailwind-stylesheets";
 import { validateText } from "./diagnostics.js";
 import { findClassAttributeAt } from "./extractor.js";
-import { ClassEditor, editClassesCommand, editClassesLink } from "./class-editor.js";
+import { ClassEditor, editClassesCommand, editClassesLink, type ContextLoader } from "./class-editor.js";
 import { ContextCache } from "./context-cache.js";
 import { renderAttributeCss } from "./hover.js";
 import { StylesheetLocator } from "./stylesheet-locator.js";
@@ -26,14 +26,23 @@ interface Caches {
 }
 
 export function activate(extensionContext: vscode.ExtensionContext): void {
+  const log = vscode.window.createOutputChannel("Tailwind CSS Class Editor", { log: true });
   const diagnostics = vscode.languages.createDiagnosticCollection(diagnosticSource);
   const timers = new Map<string, NodeJS.Timeout>();
   const caches: Caches = {
     stylesheets: createStylesheetLocator(),
-    contexts: new ContextCache((stylesheet, dependencies) =>
-      TailwindContext.create(stylesheet, bundledStylesheets, dependencies)
-    )
+    contexts: new ContextCache(async (stylesheet, dependencies) => {
+      try {
+        const context = await TailwindContext.create(stylesheet, bundledStylesheets, dependencies);
+        log.info(`Loaded ${stylesheet}`);
+        return context;
+      } catch (error) {
+        log.error(`Failed to load ${stylesheet}:`, error);
+        throw error;
+      }
+    })
   };
+  const load: ContextLoader = (document) => loadContext(document, caches, log);
 
   const checkAll = (): void => {
     for (const document of vscode.workspace.textDocuments) schedule(document, 0);
@@ -74,7 +83,7 @@ export function activate(extensionContext: vscode.ExtensionContext): void {
       changedFiles.clear();
       handled = handled
         .then(() => onFilesChanged(batch))
-        .catch((error) => console.error(`${diagnosticSource}: failed to handle changed files`, error));
+        .catch((error) => log.error("Failed to handle changed files:", error));
     }, 100);
   };
 
@@ -98,18 +107,19 @@ export function activate(extensionContext: vscode.ExtensionContext): void {
     const debounce = delay ?? configuration().get<number>("debounce", 200);
     timers.set(key, setTimeout(() => {
       timers.delete(key);
-      void validateDocument(document, diagnostics, caches, () => checks.get(key) === check);
+      void validateDocument(document, diagnostics, load, () => checks.get(key) === check);
     }, debounce));
   };
 
   const hoverProvider: vscode.HoverProvider = {
-    provideHover: (document, position) => provideClassListHover(document, position, caches)
+    provideHover: (document, position) => provideClassListHover(document, position, load)
   };
 
   extensionContext.subscriptions.push(
+    log,
     diagnostics,
     watcher,
-    new ClassEditor((document) => loadContext(document, caches)),
+    new ClassEditor(load, log),
     vscode.languages.registerHoverProvider(
       [{ scheme: "file" }, { scheme: "untitled" }],
       hoverProvider
@@ -145,7 +155,7 @@ export function activate(extensionContext: vscode.ExtensionContext): void {
 async function validateDocument(
   document: vscode.TextDocument,
   collection: vscode.DiagnosticCollection,
-  caches: Caches,
+  load: ContextLoader,
   isLatest: () => boolean
 ): Promise<void> {
   const config = configuration(document.uri);
@@ -154,7 +164,7 @@ async function validateDocument(
     return;
   }
 
-  const context = await loadContext(document, caches);
+  const context = await load(document);
   if (!isLatest()) return;
   if (!context) {
     collection.delete(document.uri);
@@ -177,7 +187,7 @@ async function validateDocument(
 async function provideClassListHover(
   document: vscode.TextDocument,
   position: vscode.Position,
-  caches: Caches
+  load: ContextLoader
 ): Promise<vscode.Hover | undefined> {
   const config = configuration(document.uri);
   if (!config.get<boolean>("hover", true) || !isSupported(document, config)) return undefined;
@@ -186,7 +196,7 @@ async function provideClassListHover(
   const attribute = findClassAttributeAt(text, document.offsetAt(position));
   if (!attribute) return undefined;
 
-  const context = await loadContext(document, caches);
+  const context = await load(document);
   if (!context) return undefined;
 
   const css = renderAttributeCss(attribute, context);
@@ -211,22 +221,23 @@ function isSupported(document: vscode.TextDocument, config: vscode.WorkspaceConf
 
 async function loadContext(
   document: vscode.TextDocument,
-  { stylesheets, contexts }: Caches
+  { stylesheets, contexts }: Caches,
+  log: vscode.LogOutputChannel
 ): Promise<TailwindContext | undefined> {
   const config = configuration(document.uri);
   let stylesheet: string | undefined;
   try {
     stylesheet = await findStylesheet(document.uri, config.get<string>("stylesheet", ""), stylesheets);
   } catch (error) {
-    console.error(`${diagnosticSource}: failed to find the Tailwind stylesheet`, error);
+    log.error("Failed to look for the Tailwind CSS stylesheet:", error);
     return undefined;
   }
   if (!stylesheet) return undefined;
 
   try {
     return await contexts.get(stylesheet);
-  } catch (error) {
-    console.error(`${diagnosticSource}: failed to load ${stylesheet}`, error);
+  } catch {
+    // Logged once per load, not for each document waiting for it.
     return undefined;
   }
 }
