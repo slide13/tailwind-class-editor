@@ -6,6 +6,13 @@
   package with `"type": "module"`) are read again when the stylesheet is
   loaded again; they used to keep their first version until VS Code was
   restarted. Such files with top-level `await` no longer fail to load.
+- The stylesheet is loaded again when it, a stylesheet it imports, or one of
+  its `@plugin` and `@config` files changes, and only then. A changed plugin
+  used to be noticed only after some CSS file changed, while every CSS change,
+  such as a build writing into `dist` or `.next`, loaded Tailwind again.
+- The stylesheet is no longer looked for in `out`, `coverage`, `.next`,
+  `.nuxt`, `.output`, `.svelte-kit`, `.turbo` and `.vercel`, and CSS files
+  changing there no longer make the extension look for it again.
 
 ## 0.2.1
 

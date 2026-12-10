@@ -44,6 +44,11 @@ const moduleResolver = enhancedResolve.ResolverFactory.createResolver({
   conditionNames: ["node", "require", "import", "default"]
 });
 
+/** Forgets the files the resolvers have seen, after files were created, changed or deleted. */
+export function purgeResolverCache(): void {
+  fileSystem.purge();
+}
+
 function resolveWith(resolver: enhancedResolve.Resolver, id: string, base: string): Promise<string> {
   return new Promise((resolve, reject) => {
     resolver.resolve({}, base, id, {}, (error, result) => {

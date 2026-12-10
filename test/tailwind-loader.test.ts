@@ -29,6 +29,11 @@ describe("Tailwind loading", () => {
     expect(context.isValid("bg-brand")).toBe(true);
     expect(context.isValid("from-cjs")).toBe(true);
     expect(context.isValid("from-esm")).toBe(true);
+    expect([...context.dependencies]).toEqual(
+      expect.arrayContaining(
+        ["app.css", "tokens.css", "cjs-plugin.cjs", "esm-plugin.mjs"].map((name) => join(directory, name))
+      )
+    );
   });
 
   const plugin = (name: string, prefix = ""): string =>

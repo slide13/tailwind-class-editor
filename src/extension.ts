@@ -4,36 +4,84 @@ import bundledStylesheets from "virtual:tailwind-stylesheets";
 import { validateText } from "./diagnostics.js";
 import { findClassAttributeAt } from "./extractor.js";
 import { ClassEditor, editClassesCommand, editClassesLink } from "./class-editor.js";
+import { ContextCache } from "./context-cache.js";
 import { renderAttributeCss } from "./hover.js";
 import { StylesheetLocator } from "./stylesheet-locator.js";
 import { TailwindContext } from "./tailwind-context.js";
+import { purgeResolverCache } from "./tailwind-loader.js";
 
 const diagnosticSource = "tailwind-class-editor";
-const ignoredFolders = "**/{node_modules,dist,build,.git}/**";
+/** Folders of dependencies and build output: the stylesheet is never looked for there. */
+const ignoredFolderNames = [
+  "node_modules", "dist", "build", "out", "coverage", ".git",
+  ".next", ".nuxt", ".output", ".svelte-kit", ".turbo", ".vercel"
+];
+const ignoredFolders = `**/{${ignoredFolderNames.join(",")}}/**`;
 
-/** Per-session caches, cleared whenever a CSS file or the settings change. */
 interface Caches {
   /** Auto-detected stylesheet of each workspace folder, by folder URI. */
   stylesheets: StylesheetLocator;
   /** Loaded Tailwind design systems, by stylesheet path. */
-  contexts: Map<string, Promise<TailwindContext>>;
+  contexts: ContextCache<TailwindContext>;
 }
 
 export function activate(extensionContext: vscode.ExtensionContext): void {
   const diagnostics = vscode.languages.createDiagnosticCollection(diagnosticSource);
   const timers = new Map<string, NodeJS.Timeout>();
-  const caches: Caches = { stylesheets: createStylesheetLocator(), contexts: new Map() };
+  const caches: Caches = {
+    stylesheets: createStylesheetLocator(),
+    contexts: new ContextCache((stylesheet, dependencies) =>
+      TailwindContext.create(stylesheet, bundledStylesheets, dependencies)
+    )
+  };
 
-  const clearCaches = (): void => {
-    caches.stylesheets.clear();
-    caches.contexts.clear();
+  const checkAll = (): void => {
     for (const document of vscode.workspace.textDocuments) schedule(document, 0);
   };
 
-  const watcher = vscode.workspace.createFileSystemWatcher("**/*.css");
-  watcher.onDidChange(clearCaches);
-  watcher.onDidCreate(clearCaches);
-  watcher.onDidDelete(clearCaches);
+  /** After the settings or the workspace folders change. */
+  const clearCaches = (): void => {
+    caches.stylesheets.clear();
+    caches.contexts.clear();
+    purgeResolverCache();
+    checkAll();
+  };
+
+  /** Loads again what was loaded from the changed files, and looks for the stylesheet again. */
+  const onFilesChanged = async (files: vscode.Uri[]): Promise<void> => {
+    purgeResolverCache();
+    let changed = caches.contexts.invalidate(files.map((file) => file.fsPath));
+    const folders = new Set<string>();
+    for (const file of files) {
+      const folder = vscode.workspace.getWorkspaceFolder(file);
+      if (folder && file.path.endsWith(".css") && !isIgnored(file, folder)) folders.add(folder.uri.toString());
+    }
+    for (const folder of folders) {
+      if (await caches.stylesheets.refresh(folder)) changed = true;
+    }
+    if (changed) checkAll();
+  };
+
+  // Files change in bursts (a build, a branch switch): handle them together, one batch at a time.
+  const changedFiles = new Map<string, vscode.Uri>();
+  let batchTimer: NodeJS.Timeout | undefined;
+  let handled = Promise.resolve();
+  const onFileEvent = (file: vscode.Uri): void => {
+    changedFiles.set(file.toString(), file);
+    clearTimeout(batchTimer);
+    batchTimer = setTimeout(() => {
+      const batch = [...changedFiles.values()];
+      changedFiles.clear();
+      handled = handled
+        .then(() => onFilesChanged(batch))
+        .catch((error) => console.error(`${diagnosticSource}: failed to handle changed files`, error));
+    }, 100);
+  };
+
+  const watcher = vscode.workspace.createFileSystemWatcher("**/*.{css,js,cjs,mjs,json}");
+  watcher.onDidChange(onFileEvent);
+  watcher.onDidCreate(onFileEvent);
+  watcher.onDidDelete(onFileEvent);
 
   const schedule = (document: vscode.TextDocument, delay?: number): void => {
     const key = document.uri.toString();
@@ -73,7 +121,12 @@ export function activate(extensionContext: vscode.ExtensionContext): void {
       clearCaches();
     }),
     vscode.workspace.onDidChangeWorkspaceFolders(clearCaches),
-    { dispose: () => timers.forEach(clearTimeout) }
+    {
+      dispose: () => {
+        timers.forEach(clearTimeout);
+        clearTimeout(batchTimer);
+      }
+    }
   );
 
   for (const document of vscode.workspace.textDocuments) schedule(document, 0);
@@ -158,18 +211,18 @@ async function loadContext(
   }
   if (!stylesheet) return undefined;
 
-  let context = contexts.get(stylesheet);
-  if (!context) {
-    context = TailwindContext.create(stylesheet, bundledStylesheets);
-    contexts.set(stylesheet, context);
-  }
   try {
-    return await context;
+    return await contexts.get(stylesheet);
   } catch (error) {
-    if (contexts.get(stylesheet) === context) contexts.delete(stylesheet);
     console.error(`${diagnosticSource}: failed to load ${stylesheet}`, error);
     return undefined;
   }
+}
+
+/** Whether a file of the folder is in a folder of dependencies or build output. */
+function isIgnored(file: vscode.Uri, folder: vscode.WorkspaceFolder): boolean {
+  const folders = file.path.slice(folder.uri.path.length).split("/").slice(0, -1);
+  return folders.some((name) => ignoredFolderNames.includes(name));
 }
 
 async function findStylesheet(

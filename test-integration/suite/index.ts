@@ -276,19 +276,15 @@ async function checkTwoSheetsOfOneFile(): Promise<void> {
 async function checkPluginReload(): Promise<void> {
   const folder = vscode.workspace.workspaceFolders![0]!;
   const plugin = vscode.Uri.joinPath(folder.uri, "plugin.mjs");
-  const stylesheet = vscode.Uri.joinPath(folder.uri, "app.css");
   const page = vscode.Uri.joinPath(folder.uri, "src/Plugin.html");
   await check("src/Plugin.html", ["from-plugin-2"]);
 
   const original = await vscode.workspace.fs.readFile(plugin);
-  const css = await vscode.workspace.fs.readFile(stylesheet);
   const changed = new TextDecoder()
     .decode(original)
     .replace('".from-plugin": { color: "teal" }', '$&, ".from-plugin-2": { color: "teal" }');
   try {
     await vscode.workspace.fs.writeFile(plugin, new TextEncoder().encode(changed));
-    // Plugins are loaded again with the stylesheet, when a CSS file changes.
-    await vscode.workspace.fs.writeFile(stylesheet, css);
     await waitFor(
       () => vscode.languages.getDiagnostics(page).every((d) => d.source !== "tailwind-class-editor"),
       "from-plugin-2 is still reported after the plugin changed",
@@ -296,7 +292,6 @@ async function checkPluginReload(): Promise<void> {
     );
   } finally {
     await vscode.workspace.fs.writeFile(plugin, original);
-    await vscode.workspace.fs.writeFile(stylesheet, css);
   }
   console.log("  ✓ a changed ES module plugin is loaded again");
 }

@@ -46,19 +46,37 @@ export class TailwindContext implements CandidateCssResolver, ClassEngine {
   private variantList?: string[];
   private readonly lookup: ThemeLookup;
 
-  private constructor(private readonly designSystem: TailwindDesignSystem) {
+  private constructor(
+    private readonly designSystem: TailwindDesignSystem,
+    /** Files it was loaded from: the stylesheet, the stylesheets it imports, plugins and configs. */
+    readonly dependencies: ReadonlySet<string>
+  ) {
     this.lookup = (name) =>
       name.startsWith("--") ? designSystem.theme.get([name as `--${string}`]) : null;
   }
 
-  static async create(stylesheet: string, bundled?: BundledStylesheets): Promise<TailwindContext> {
+  /**
+   * Loads the design system of a stylesheet. Each file it is loaded from is
+   * added to `dependencies` as soon as it has been read.
+   */
+  static async create(
+    stylesheet: string,
+    bundled?: BundledStylesheets,
+    dependencies = new Set<string>()
+  ): Promise<TailwindContext> {
+    dependencies.add(stylesheet);
+    const record = <T extends { path: string }>(loaded: T): T => {
+      dependencies.add(loaded.path);
+      return loaded;
+    };
+    const loadStylesheet = createStylesheetLoader(bundled);
     const css = await readFile(stylesheet, "utf8");
     const designSystem = await __unstable__loadDesignSystem(css, {
       base: dirname(stylesheet),
-      loadStylesheet: createStylesheetLoader(bundled),
-      loadModule
+      loadStylesheet: async (id, base) => record(await loadStylesheet(id, base)),
+      loadModule: async (id, base) => record(await loadModule(id, base))
     });
-    return new TailwindContext(designSystem);
+    return new TailwindContext(designSystem, dependencies);
   }
 
   isValid(candidate: string): boolean {

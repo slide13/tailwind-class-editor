@@ -185,11 +185,15 @@ exact range of the class.
 | `tailwindClassEditor.debounce` | `200` | Delay in milliseconds before a changed document is checked. |
 
 The stylesheet is found automatically among the CSS files of the workspace
-folder, outside `node_modules`, `dist`, `build` and `.git`: a file that imports
-`tailwindcss`, otherwise one that contains `@theme` or `@utility`, trying
-files closer to the folder root first. If your project has several, set
+folder, outside folders of dependencies and build output (`node_modules`,
+`dist`, `build`, `out`, `coverage`, `.git`, `.next`, `.nuxt`, `.output`,
+`.svelte-kit`, `.turbo`, `.vercel`): a file that imports `tailwindcss`,
+otherwise one that contains `@theme` or `@utility`, trying files closer to the
+folder root first. If your project has several, set
 `tailwindClassEditor.stylesheet`. The result is remembered and looked up again
-when a CSS file or the settings change.
+when a CSS file outside those folders or the settings change. The stylesheet
+is loaded again when it, a stylesheet it imports, or one of its `@plugin` and
+`@config` files changes.
 
 ## Requirements and limitations
 
@@ -197,7 +201,8 @@ when a CSS file or the settings change.
   `tailwind.config.js` without a v4 stylesheet) are not supported.
 - The workspace must be trusted: loading the stylesheet can run JavaScript from
   its `@plugin` and `@config` rules. Plugins and configs written in TypeScript
-  are not supported.
+  are not supported. Files that a plugin or config imports itself are read
+  once: reload the window after changing them.
 - Only static classes are read. Fully dynamic values such as
   `className={styles}` are ignored, and classes cannot be added to them. The
   same goes for unquoted Vue object keys (`{ active: isActive }`), Svelte
