@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
 - `@plugin` and `@config` files written as ES modules (`.mjs`, or `.js` in a
   package with `"type": "module"`) are read again when the stylesheet is
