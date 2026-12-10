@@ -83,14 +83,22 @@ export function activate(extensionContext: vscode.ExtensionContext): void {
   watcher.onDidCreate(onFileEvent);
   watcher.onDidDelete(onFileEvent);
 
+  // The latest check of each open document, from when it is scheduled. A
+  // check still waiting for the stylesheet when the document is checked again
+  // (it changed, or the settings did) or closed drops its result.
+  const checks = new Map<string, number>();
+  let checkCount = 0;
+
   const schedule = (document: vscode.TextDocument, delay?: number): void => {
     const key = document.uri.toString();
     const existing = timers.get(key);
     if (existing) clearTimeout(existing);
+    const check = ++checkCount;
+    checks.set(key, check);
     const debounce = delay ?? configuration().get<number>("debounce", 200);
     timers.set(key, setTimeout(() => {
       timers.delete(key);
-      void validateDocument(document, diagnostics, caches);
+      void validateDocument(document, diagnostics, caches, () => checks.get(key) === check);
     }, debounce));
   };
 
@@ -113,6 +121,7 @@ export function activate(extensionContext: vscode.ExtensionContext): void {
       const timer = timers.get(key);
       if (timer) clearTimeout(timer);
       timers.delete(key);
+      checks.delete(key);
       diagnostics.delete(document.uri);
     }),
     vscode.workspace.onDidChangeConfiguration((event) => {
@@ -132,10 +141,12 @@ export function activate(extensionContext: vscode.ExtensionContext): void {
   for (const document of vscode.workspace.textDocuments) schedule(document, 0);
 }
 
+/** `isLatest`: false once the document is closed or checked again. */
 async function validateDocument(
   document: vscode.TextDocument,
   collection: vscode.DiagnosticCollection,
-  caches: Caches
+  caches: Caches,
+  isLatest: () => boolean
 ): Promise<void> {
   const config = configuration(document.uri);
   if (!config.get<boolean>("enable", true) || !isSupported(document, config)) {
@@ -144,6 +155,7 @@ async function validateDocument(
   }
 
   const context = await loadContext(document, caches);
+  if (!isLatest()) return;
   if (!context) {
     collection.delete(document.uri);
     return;

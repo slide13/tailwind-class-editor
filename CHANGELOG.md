@@ -25,6 +25,10 @@
   property, as in `content: 'OK'` → `'ok'`, now changes the class; it used to
   be ignored. Custom property names keep their case: `--myVar: 1px` used to
   become `[--myvar:1px]`.
+- A file closed or switched to another language while the stylesheet was
+  loading no longer keeps its warnings in the Problems panel. Likewise, a
+  check still waiting for the stylesheet when the settings changed no longer
+  shows its outdated warnings.
 
 ## 0.2.1
 

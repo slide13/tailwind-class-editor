@@ -324,6 +324,39 @@ async function checkPluginReload(): Promise<void> {
   console.log("  ✓ a changed ES module plugin is loaded again");
 }
 
+async function checkClosedWhileLoading(): Promise<void> {
+  const folder = vscode.workspace.workspaceFolders![0]!;
+  const plugin = vscode.Uri.joinPath(folder.uri, "src/Plugin.html");
+  await vscode.window.showTextDocument(plugin);
+  const closing = await vscode.workspace.openTextDocument(vscode.Uri.joinPath(folder.uri, "src/Closing.html"));
+  const reported = (uri: vscode.Uri): string[] =>
+    vscode.languages
+      .getDiagnostics(uri)
+      .filter((d) => d.source === "tailwind-class-editor")
+      .map((d) => d.message);
+  await waitFor(() => reported(closing.uri).length > 0, "src/Closing.html was not checked");
+
+  const settings = vscode.workspace.getConfiguration("tailwindClassEditor");
+  try {
+    // slow/app.css takes three seconds to load, and has no from-plugin.
+    await settings.update("stylesheet", "slow/app.css", vscode.ConfigurationTarget.Global);
+    await waitFor(() => reported(closing.uri).length === 0, "warnings were kept after the settings changed");
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    // Closes the document and opens it again as plain text.
+    await vscode.languages.setTextDocumentLanguage(closing, "plaintext");
+    await waitFor(
+      () => reported(plugin).some((message) => message.includes('"from-plugin"')),
+      "slow/app.css was not loaded",
+      20000
+    );
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.deepEqual(reported(closing.uri), [], "a check that started before the document was closed reported warnings");
+  } finally {
+    await settings.update("stylesheet", undefined, vscode.ConfigurationTarget.Global);
+  }
+  console.log("  ✓ a document closed while the stylesheet loads gets no warnings");
+}
+
 export async function run(): Promise<void> {
   console.log("Tailwind CSS Class Editor integration tests");
   await check("src/index.html", ["typo-class"]);
@@ -337,4 +370,5 @@ export async function run(): Promise<void> {
   await checkSaveAfterPause();
   await checkTwoSheetsOfOneFile();
   await checkPluginReload();
+  await checkClosedWhileLoading();
 }
