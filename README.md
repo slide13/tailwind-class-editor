@@ -182,9 +182,12 @@ exact range of the class.
 | --- | --- | --- |
 | `tailwindClassEditor.enable` | `true` | Report unknown Tailwind classes. |
 | `tailwindClassEditor.hover` | `true` | Show the CSS of the class list when hovering `class`/`className`. |
-| `tailwindClassEditor.stylesheet` | `""` | Workspace-relative path to the main Tailwind stylesheet. Empty: found automatically. |
+| `tailwindClassEditor.stylesheet` | `""` | Path to the main Tailwind stylesheet, relative to the workspace folder. Empty: found automatically. |
 | `tailwindClassEditor.languages` | `html`, `javascript`, `javascriptreact`, `typescript`, `typescriptreact`, `vue`, `svelte` | Language IDs to inspect. |
 | `tailwindClassEditor.debounce` | `200` | Delay in milliseconds before a changed document is checked. |
+
+In a multi-root workspace, every setting except `debounce` can be set per
+folder, for example a different `stylesheet` for each.
 
 The stylesheet is found automatically among the CSS files of the workspace
 folder, outside folders of dependencies and build output (`node_modules`,

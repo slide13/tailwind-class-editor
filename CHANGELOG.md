@@ -16,6 +16,8 @@
 - The CSS editor is saved once typing has paused for a second, instead of
   right after each change it applies to the code. Saving runs format on save
   and other save participants, which rewrote the CSS editor as you typed.
+- In a multi-root workspace, `stylesheet`, `enable`, `hover` and `languages`
+  can be set per folder; folder values used to be ignored.
 
 ## 0.2.1
 
